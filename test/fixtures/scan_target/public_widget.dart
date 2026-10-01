@@ -1,0 +1,3 @@
+class PublicWidgetA {
+  const PublicWidgetA();
+}

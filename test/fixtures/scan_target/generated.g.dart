@@ -1,0 +1,3 @@
+class ShouldBeExcluded {
+  const ShouldBeExcluded();
+}

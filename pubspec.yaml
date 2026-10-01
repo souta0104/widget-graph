@@ -1,0 +1,21 @@
+name: widget_graph
+description: Widgetの子Widget構成・引数・参照Providerを可視化するCLIツール
+version: 1.0.0
+publish_to: "none"
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  analyzer: ^7.7.1
+  args: ^2.5.0
+  path: ^1.9.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  lints: ^5.0.0
+
+executables:
+  widget_graph: widget_graph
