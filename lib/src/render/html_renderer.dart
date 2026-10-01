@@ -1,12 +1,20 @@
 import 'dart:convert';
 
+import 'package:path/path.dart' as p;
+
 import '../models/widget_node.dart';
 
-String renderHtml(List<WidgetNode> roots) {
+String renderHtml(
+  List<WidgetNode> roots, {
+  String? projectRoot,
+  String projectPackageName = 'widget_graph',
+}) {
   // typeDisplayなどに `</script>` が含まれていてもscriptタグを閉じてしまわ
   // ないようエスケープする。
   final data = jsonEncode(
-    roots.map(_nodeToJson).toList(),
+    roots
+        .map((node) => _nodeToJson(node, projectRoot, projectPackageName))
+        .toList(),
   ).replaceAll('</', r'<\/');
 
   return '''
@@ -29,18 +37,23 @@ String renderHtml(List<WidgetNode> roots) {
   #tree-pane { overflow: auto; padding: 12px; background: var(--canvas); border-right: 1px solid var(--line); }
   #detail-pane { overflow: auto; padding: 24px; }
   .tree-node { min-width: max-content; }
-  .tree-row { min-height: 30px; display: flex; align-items: center; gap: 4px; }
-  .toggle { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--muted); }
+  .tree-row { min-height: 32px; display: flex; align-items: center; gap: 4px; }
+  .toggle { flex: 0 0 30px; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--muted); font-size: 18px; }
   .toggle:disabled { cursor: default; }
   .select-node { border: 0; border-radius: 4px; padding: 4px 7px; background: transparent; cursor: pointer; text-align: left; }
   .select-node:hover, .select-node[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
   .condition { color: #8250df; font-size: 12px; margin-left: 4px; }
-  .tree-children { margin-left: 14px; padding-left: 8px; border-left: 1px solid var(--line); }
+  .tree-children { margin-left: 14px; padding-left: 12px; border-left: 1px solid var(--line); }
+  .tree-children > .tree-node { position: relative; }
+  .tree-children > .tree-node::before { content: ''; position: absolute; top: 16px; left: -12px; width: 12px; border-top: 1px solid var(--line); }
+  .tree-children > .tree-node:last-child::after { content: ''; position: absolute; top: 17px; bottom: 0; left: -13px; border-left: 1px solid var(--canvas); }
   .tree-children[hidden] { display: none; }
   .empty { color: var(--muted); }
   h2 { margin: 0 0 4px; font-size: 22px; }
   h3 { margin: 24px 0 8px; font-size: 15px; }
   .file-path, .meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .path-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .copy-path { border: 1px solid var(--line); border-radius: 5px; background: var(--surface); padding: 3px 8px; cursor: pointer; font-size: 12px; }
   .params { list-style: none; padding: 0; margin: 0; }
   .params li { padding: 8px 10px; border-bottom: 1px solid var(--line); font-family: ui-monospace, monospace; }
   .required { color: #cf222e; font-size: 12px; font-family: system-ui, sans-serif; }
@@ -90,10 +103,38 @@ function providersIn(node, providers) {
   for (const edge of node.children) providersIn(edge.node, providers);
 }
 
-function showDetails(node) {
+function showDetails(node, referencedFromFile) {
   detailPane.replaceChildren();
   appendText(detailPane, 'h2', node.className);
-  appendText(detailPane, 'div', node.filePath, 'file-path');
+  const pathLine = document.createElement('div');
+  pathLine.className = 'path-line';
+  appendText(pathLine, 'div', node.rootRelativePath, 'file-path');
+  const copyPath = appendText(pathLine, 'button', 'パスをコピー', 'copy-path');
+  copyPath.type = 'button';
+  copyPath.addEventListener('click', async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(node.rootRelativePath);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = node.rootRelativePath;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        const copied = document.execCommand('copy');
+        input.remove();
+        if (!copied) throw new Error('Clipboard copy failed');
+      }
+      copyPath.textContent = 'コピーしました';
+      setTimeout(() => { copyPath.textContent = 'パスをコピー'; }, 1500);
+    } catch (_) {
+      copyPath.textContent = 'コピーできません';
+    }
+  });
+  detailPane.appendChild(pathLine);
+  appendText(detailPane, 'h3', 'インスタンス化元');
+  appendText(detailPane, 'p', referencedFromFile || '解析対象のroot Widgetです', referencedFromFile ? 'file-path' : 'empty');
   if (node.isCircular) appendText(detailPane, 'p', '循環参照ノードです', 'circular');
 
   appendText(detailPane, 'h3', '引数');
@@ -122,7 +163,7 @@ function showDetails(node) {
   } else appendText(detailPane, 'p', 'Providerはありません', 'empty');
 }
 
-function renderNode(edge, depth) {
+function renderNode(edge, depth, referencedFromFile) {
   const node = edge.node;
   const wrapper = document.createElement('div');
   wrapper.className = 'tree-node';
@@ -149,21 +190,21 @@ function renderNode(edge, depth) {
     if (selectedButton) selectedButton.setAttribute('aria-selected', 'false');
     selectedButton = select;
     select.setAttribute('aria-selected', 'true');
-    showDetails(node);
+    showDetails(node, referencedFromFile);
   });
   row.append(toggle, select);
   if (edge.condition) appendText(row, 'span', '[if: ' + edge.condition + ']', 'condition');
   wrapper.appendChild(row);
   if (hasChildren) {
     children.hidden = depth !== 0;
-    for (const child of node.children) children.appendChild(renderNode(child, depth + 1));
+    for (const child of node.children) children.appendChild(renderNode(child, depth + 1, node.rootRelativePath));
     wrapper.appendChild(children);
   }
   rows.push({toggle, children});
   return wrapper;
 }
 
-for (const root of roots) treePane.appendChild(renderNode({node: root, condition: null}, 0));
+for (const root of roots) treePane.appendChild(renderNode({node: root, condition: null}, 0, null));
 document.getElementById('expand-all').addEventListener('click', () => {
   for (const {toggle, children} of rows) if (children) { children.hidden = false; toggle.textContent = '▾'; toggle.setAttribute('aria-label', '折りたたむ'); }
 });
@@ -176,10 +217,19 @@ document.getElementById('collapse-all').addEventListener('click', () => {
 ''';
 }
 
-Map<String, dynamic> _nodeToJson(WidgetNode node) {
+Map<String, dynamic> _nodeToJson(
+  WidgetNode node,
+  String? projectRoot,
+  String projectPackageName,
+) {
   return {
     'className': node.className,
     'filePath': node.filePath,
+    'rootRelativePath': _rootRelativePath(
+      node.filePath,
+      projectRoot,
+      projectPackageName,
+    ),
     'isCircular': node.isCircular,
     'parameters': [
       for (final p in node.parameters)
@@ -192,7 +242,31 @@ Map<String, dynamic> _nodeToJson(WidgetNode node) {
     'providerNames': node.providerNames,
     'children': [
       for (final edge in node.children)
-        {'condition': edge.condition, 'node': _nodeToJson(edge.node)},
+        {
+          'condition': edge.condition,
+          'node': _nodeToJson(edge.node, projectRoot, projectPackageName),
+        },
     ],
   };
+}
+
+String _rootRelativePath(
+  String filePath,
+  String? projectRoot,
+  String projectPackageName,
+) {
+  final uri = Uri.tryParse(filePath);
+  if (uri != null && uri.scheme == 'package') {
+    final segments = uri.pathSegments;
+    if (segments.isNotEmpty && segments.first == projectPackageName) {
+      return p.posix.joinAll(['lib', ...segments.skip(1)]);
+    }
+  }
+  if (uri != null && uri.scheme == 'file' && projectRoot != null) {
+    final absolutePath = uri.toFilePath();
+    if (p.isWithin(projectRoot, absolutePath)) {
+      return p.relative(absolutePath, from: projectRoot);
+    }
+  }
+  return filePath;
 }

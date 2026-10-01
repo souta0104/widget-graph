@@ -134,7 +134,13 @@ Future<int> runCli(
         final absoluteExportPath = file.absolute.path;
         try {
           file.parent.createSync(recursive: true);
-          file.writeAsStringSync(renderHtml(trees));
+          file.writeAsStringSync(
+            renderHtml(
+              trees,
+              projectRoot: projectRoot,
+              projectPackageName: projectPackageName,
+            ),
+          );
           stdoutWriter('HTMLを書き出しました: $absoluteExportPath');
         } on FileSystemException catch (e) {
           stderrWriter('HTMLの書き出しに失敗しました: ${e.message} ($absoluteExportPath)');
