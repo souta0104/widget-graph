@@ -127,15 +127,17 @@ Future<int> runCli(
 
       stdoutWriter(outputs.join('\n\n'));
 
-      final exportPath = args['export'] as String?;
-      if (exportPath != null) {
+      final requestedExportPath = args['export'] as String?;
+      if (requestedExportPath != null) {
+        final exportPath = _resolveExportPath(requestedExportPath, args);
+        final file = File(exportPath);
+        final absoluteExportPath = file.absolute.path;
         try {
-          final file = File(exportPath);
           file.parent.createSync(recursive: true);
           file.writeAsStringSync(renderHtml(trees));
-          stdoutWriter('HTMLを書き出しました: $exportPath');
+          stdoutWriter('HTMLを書き出しました: $absoluteExportPath');
         } on FileSystemException catch (e) {
-          stderrWriter('HTMLの書き出しに失敗しました: ${e.message} ($exportPath)');
+          stderrWriter('HTMLの書き出しに失敗しました: ${e.message} ($absoluteExportPath)');
           return 1;
         }
       }
@@ -143,6 +145,60 @@ Future<int> runCli(
       return 0;
   }
 }
+
+String _resolveExportPath(String requestedPath, ArgResults args) {
+  if (p.extension(requestedPath).isNotEmpty) {
+    return requestedPath;
+  }
+
+  final now = DateTime.now();
+  final timestamp =
+      '${now.year}${_twoDigits(now.month)}${_twoDigits(now.day)}-'
+      '${_twoDigits(now.hour)}${_twoDigits(now.minute)}${_twoDigits(now.second)}'
+      '${now.millisecond.toString().padLeft(3, '0')}'
+      '${now.microsecond.toString().padLeft(3, '0')}';
+  final prefix = _safeFileNamePart(p.basename(requestedPath));
+  final fileNamePrefix = prefix.isEmpty ? 'widget_graph' : prefix;
+  final target = _exportTargetName(args);
+  final fileName = '${fileNamePrefix}_${timestamp}_$target.html';
+  final directory = p.dirname(requestedPath);
+
+  return directory == '.' ? fileName : p.join(directory, fileName);
+}
+
+String _exportTargetName(ArgResults args) {
+  if (args['all'] == true) return 'all';
+
+  final directory = args['dir'] as String?;
+  if (directory != null) {
+    final segments = p
+        .split(p.normalize(directory))
+        .where(
+          (segment) => segment.isNotEmpty && segment != '.' && segment != '..',
+        )
+        .toList();
+    final relevantSegments = segments.length > 3
+        ? segments.sublist(segments.length - 3)
+        : segments;
+    final target = _safeFileNamePart(relevantSegments.join('-'));
+    return target.isEmpty ? 'dir' : 'dir-$target';
+  }
+
+  final widget = _safeFileNamePart(args['widget'] as String? ?? 'widget');
+  final file = args['file'] as String?;
+  if (file == null) return 'widget-$widget';
+
+  final fileName = _safeFileNamePart(p.withoutExtension(p.basename(file)));
+  return fileName.isEmpty ? 'widget-$widget' : 'widget-$widget-$fileName';
+}
+
+String _safeFileNamePart(String value) => value
+    .replaceAll(RegExp(r'[\\/\s]+'), '-')
+    .replaceAll(RegExp(r'[^A-Za-z0-9._\-\u0080-\uFFFF]+'), '-')
+    .replaceAll(RegExp(r'-+'), '-')
+    .replaceAll(RegExp(r'^[-_.]+|[-_.]+$'), '');
+
+String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
 final _pubspecNamePattern = RegExp(r'^name:\s*(\S+)', multiLine: true);
 
