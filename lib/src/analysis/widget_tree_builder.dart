@@ -88,9 +88,15 @@ class WidgetTreeBuilder {
   ) async {
     final element = (creation.staticType as InterfaceType).element3;
     final directChildren = _directWidgetChildCreations(creation);
+    final isProjectElement = _isProjectElement(element);
 
-    if (directChildren.isNotEmpty) {
-      final children = [
+    // Project Widgetでは、コンストラクタ引数にWidgetが渡されていても
+    // 自身のbuild()を展開する。引数側だけを採用すると、_TabContentのように
+    // 引数のWidget以外をbuild()内で生成するWidgetが欠落する。
+    final builtNode = isProjectElement ? await build(element) : null;
+
+    if (directChildren.isNotEmpty || builtNode != null) {
+      final passedChildren = [
         for (final child in directChildren)
           WidgetChildEdge(
             node: await _buildFromCreation(child.creation),
@@ -101,13 +107,9 @@ class WidgetTreeBuilder {
         className: element.name3 ?? '(unknown)',
         filePath: _filePath(element),
         parameters: extractParams(element),
-        children: children,
-        providerNames: const [],
+        children: [...?builtNode?.children, ...passedChildren],
+        providerNames: builtNode?.providerNames ?? const [],
       );
-    }
-
-    if (_isProjectElement(element)) {
-      return build(element);
     }
 
     // 外部(Flutter SDK/pubパッケージ)の葉ノードはbuild()を展開しない
