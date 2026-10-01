@@ -183,4 +183,24 @@ void main() {
       );
     },
   );
+
+  test(
+    'includes constructor child widgets and project Widget build branches',
+    () async {
+      final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
+      final tree = await builder.build(
+        elementFor('SampleCallerOfWidgetWithPassedChild'),
+      );
+      final widget = tree.children.single.node;
+
+      expect(widget.children.map((edge) => edge.node.className), [
+        'Column',
+        'Row',
+        'Text',
+      ]);
+      expect(widget.children.first.condition, 'context.mounted');
+      expect(widget.children.first.node.children.single.node.className, 'Text');
+      expect(widget.children[1].node.children.single.node.className, 'Text');
+    },
+  );
 }

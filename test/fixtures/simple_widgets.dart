@@ -151,6 +151,31 @@ class SampleConditionalChildrenWidget extends StatelessWidget {
   }
 }
 
+class SampleWidgetWithPassedChildAndBranches extends StatelessWidget {
+  const SampleWidgetWithPassedChildAndBranches({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.mounted) {
+      return Column(children: [const Text('build then')]);
+    }
+    return Row(children: [const Text('build else')]);
+  }
+}
+
+class SampleCallerOfWidgetWithPassedChild extends StatelessWidget {
+  const SampleCallerOfWidgetWithPassedChild();
+
+  @override
+  Widget build(BuildContext context) {
+    return SampleWidgetWithPassedChildAndBranches(
+      child: const Text('passed child'),
+    );
+  }
+}
+
 // Riverpodの実際のNotifier/FutureProvider APIには依存せず、
 // `.notifier`/`.future`プロパティアクセスとfamily呼び出しのAST形状
 // (PrefixedIdentifier / PropertyAccess / MethodInvocation)だけを

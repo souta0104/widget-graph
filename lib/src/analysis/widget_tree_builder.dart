@@ -95,6 +95,10 @@ class WidgetTreeBuilder {
     // 引数のWidget以外をbuild()内で生成するWidgetが欠落する。
     final builtNode = isProjectElement ? await build(element) : null;
 
+    // Widget引数を持たないproject Widgetはbuild()の結果をそのまま返す。
+    // これにより循環参照フラグと、同じWidget classのキャッシュ共有を保つ。
+    if (directChildren.isEmpty && builtNode != null) return builtNode;
+
     if (directChildren.isNotEmpty || builtNode != null) {
       final passedChildren = [
         for (final child in directChildren)
@@ -109,6 +113,7 @@ class WidgetTreeBuilder {
         parameters: extractParams(element),
         children: [...?builtNode?.children, ...passedChildren],
         providerNames: builtNode?.providerNames ?? const [],
+        isCircular: builtNode?.isCircular ?? false,
       );
     }
 
