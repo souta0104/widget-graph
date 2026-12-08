@@ -271,6 +271,10 @@ Future<int> runCli(
               githubSource: GitHubSource.discover(projectRoot),
               projectPackageName: projectPackageName,
               providerGraph: graph,
+              declaredProviderKeys: providerSeeds
+                  .map((provider) => provider.key)
+                  .toSet(),
+              pullRequest: pr,
               references: references,
               changedFiles: changedFiles
                   .map((file) => p.relative(file, from: projectRoot))

@@ -14,6 +14,8 @@ String renderHtml(
   String projectPackageName = 'widget_graph',
   Map<ProviderUsage, List<ProviderUsage>> providerGraph = const {},
   Set<String> changedFiles = const {},
+  Set<String> declaredProviderKeys = const {},
+  String? pullRequest,
   Map<WidgetNode, List<WidgetReference>> references = const {},
 }) {
   // typeDisplayなどに `</script>` が含まれていてもscriptタグを閉じてしまわ
@@ -59,6 +61,11 @@ String renderHtml(
   final changedData = jsonEncode(changedFiles.toList())
       .replaceAll('</', r'<\/');
 
+  final providerScope = jsonEncode({
+    'declaredKeys': declaredProviderKeys.toList(),
+    'pullRequest': pullRequest,
+  }).replaceAll('</', r'<\/');
+
   return '''
 <!DOCTYPE html>
 <html lang="ja">
@@ -79,7 +86,7 @@ String renderHtml(
   .sidebar { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--canvas); border-right: 1px solid var(--line); }
   .tree-tools { padding: 16px; border-bottom: 1px solid var(--line); }
   .tree-tools label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-  #tree-search { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+  #tree-search, #provider-search { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
   #tree-search::placeholder { color: var(--muted); }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
   .toolbar button, .copy-path { border: 1px solid var(--line); border-radius: 5px; background: var(--surface); padding: 4px 8px; cursor: pointer; font-size: 12px; }
@@ -87,6 +94,14 @@ String renderHtml(
   #provider-pane, #tree-pane { overflow: auto; padding: 10px 12px; }
   .provider-row { display: block; width: 100%; overflow-wrap: anywhere; }
   .scope-note { font-size: 12px; color: var(--muted); }
+  .provider-coverage { margin-top: 8px; }
+  .provider-coverage summary, .dependency-diagram summary { cursor: pointer; }
+  #provider-file-scope { overflow-wrap: anywhere; }
+  .provider-origin { display: block; margin-top: 2px; }
+  .diagram-output { overflow: auto; margin: 8px 0; }
+  .diagram-output svg { display: block; max-width: none !important; }
+  .diagram-source { overflow: auto; background: var(--canvas); padding: 10px; }
+  .diagram-actions { display: flex; gap: 8px; align-items: baseline; margin: 8px 0; }
   .mode-switch { display: flex; gap: 6px; margin-bottom: 12px; }
   .mode-switch [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
   #detail-pane { overflow: auto; padding: 28px; }
@@ -153,6 +168,14 @@ String renderHtml(
       <div id="provider-tools" hidden>
         <label for="provider-search">Provider名で検索</label>
         <input id="provider-search" type="search" autocomplete="off" spellcheck="false">
+        <details class="provider-coverage">
+          <summary id="provider-scope-summary"></summary>
+          <div class="scope-note">
+            <p>一覧には、対象のDartライブラリで見つけたProviderと、解析したWidgetが直接参照するProviderが含まれる。さらに、それらが参照するProviderも順にたどる。</p>
+            <p>利用元は、このHTMLに含まれるWidgetとProviderから集計する。静的解析で解決できた参照が対象。</p>
+            <ul id="provider-file-scope"></ul>
+          </div>
+        </details>
       </div>
     </div>
     <nav id="provider-pane" aria-label="Provider一覧" hidden></nav>
@@ -170,6 +193,8 @@ const searchStatus = document.getElementById('search-status');
 const providerTooltip = document.getElementById('provider-tooltip');
 const providerGraph = $providerData;
 const changedFiles = new Set($changedData);
+const providerScope = $providerScope;
+const declaredProviderKeys = new Set(providerScope.declaredKeys);
 const widgetReferences = new Map($referenceData.map(entry => [entry.key, entry.sites]));
 const providerPane = document.getElementById('provider-pane');
 const providerSearch = document.getElementById('provider-search');
@@ -248,13 +273,22 @@ function setMode(providerMode) {
   providerPane.hidden = !providerMode;
 }
 
+function providerOrigins(provider) {
+  const origins = [];
+  if (changedFiles.has(provider.path) || changedFiles.has(provider.generatedPath)) origins.push('PRの変更ファイルで定義');
+  else if (declaredProviderKeys.has(provider.key)) origins.push('解析対象のライブラリで定義');
+  if (widgetConsumers.has(provider.key)) origins.push('Widgetが直接参照');
+  return origins.length ? origins.join(' · ') : 'Provider経由で参照';
+}
+
 function listProviders() {
   const term = providerSearch.value.trim().toLowerCase();
   providerPane.replaceChildren();
   for (const provider of orderedProviders) {
     if (!provider.name.toLowerCase().includes(term)) continue;
-    const changed = changedFiles.has(provider.path) || changedFiles.has(provider.generatedPath);
-    const button = appendText(providerPane, 'button', provider.name + (changed ? ' （PRで変更）' : ''), 'select-node provider-row');
+    const button = appendText(providerPane, 'button', '', 'select-node provider-row');
+    appendText(button, 'span', provider.name);
+    appendText(button, 'span', providerOrigins(provider), 'scope-note provider-origin');
     button.title = provider.path || '';
     if (currentProvider === provider.key) button.setAttribute('aria-current', 'true');
     button.addEventListener('click', () => openProvider(provider));
@@ -293,22 +327,31 @@ function openProvider(provider) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
   } else if (provider.path) appendText(detailPane, 'p', provider.path, 'file-path');
-  appendText(detailPane, 'p', '利用元はこの出力で解析したWidgetとProviderから集計。', 'scope-note');
+  appendText(detailPane, 'p', providerOrigins(provider) + '。利用元はこのHTMLに含まれる範囲で集計。', 'scope-note');
   showProviderRelations('このProviderが参照するProvider',
     provider.dependencies?.map(reference => ({provider: providers.get(reference.key), accessKinds: reference.accessKinds})));
   showProviderRelations('このProviderを参照するProvider', providerConsumers.get(provider.key));
+  const diagram = new DependencyDiagram('Provider', provider);
+  for (const reference of provider.dependencies ?? []) {
+    diagram.edge('Provider', provider, 'Provider', reference, reference.accessKinds.join(' / '));
+  }
   const directWidgets = widgetConsumers.get(provider.key);
+  for (const widget of directWidgets?.values() ?? []) {
+    diagram.edge('Widget', widget, 'Provider', provider, widgetAccessLabel(widget, provider.key));
+  }
   showRelations('このProviderを直接参照するWidget', directWidgets, '解析した範囲に利用Widgetはありません。');
   const indirectWidgets = new Map();
   const seen = new Set([provider.key]);
   const pending = [{key: provider.key, via: []}];
   for (const {key, via} of pending) {
-    for (const {provider: consumer} of providerConsumers.get(key) ?? []) {
+    for (const {provider: consumer, accessKinds} of providerConsumers.get(key) ?? []) {
+      diagram.edge('Provider', consumer, 'Provider', providers.get(key), accessKinds.join(' / '));
       if (seen.has(consumer.key)) continue;
       seen.add(consumer.key);
       const path = [...via, consumer.name];
       pending.push({key: consumer.key, via: path});
       for (const widget of widgetConsumers.get(consumer.key)?.values() ?? []) {
+        diagram.edge('Widget', widget, 'Provider', consumer, widgetAccessLabel(widget, consumer.key));
         if (!indirectWidgets.has(widget.key)) {
           indirectWidgets.set(widget.key, {...widget, summary: path.join(' → ') + ' → ' + widget.name});
         }
@@ -318,6 +361,7 @@ function openProvider(provider) {
   if (indirectWidgets.size) {
     showRelations('別のProviderを経由して参照するWidget', indirectWidgets, '');
   }
+  showDiagram(diagram);
   detailPane.scrollTop = 0;
 }
 
@@ -345,6 +389,8 @@ function showRelations(title, related, emptyText) {
     });
   }
 }
+
+$_mermaidScript
 
 function showDetails(node, referencedFromFile, entry) {
   detailPane.replaceChildren();
@@ -404,6 +450,22 @@ function showDetails(node, referencedFromFile, entry) {
       } else appendText(item, 'span', text);
     }
   }
+
+  const widgetDiagram = new DependencyDiagram('Widget', entry);
+  for (const dependency of dependencies.get(entry.key)?.values() ?? []) {
+    widgetDiagram.edge('Widget', entry, 'Widget', dependency, '生成');
+  }
+  for (const caller of callers.get(entry.key)?.values() ?? []) {
+    widgetDiagram.edge('Widget', caller, 'Widget', entry, '生成');
+  }
+  for (const provider of node.providers) {
+    widgetDiagram.edge('Widget', entry, 'Provider', provider, provider.accessKinds.join(' / '));
+  }
+  for (const site of sites ?? []) {
+    const source = {key: site.path + ':' + site.line, name: site.label || site.path};
+    widgetDiagram.edge('呼び出し箇所', source, 'Widget', entry, '呼び出し経路');
+  }
+  showDiagram(widgetDiagram);
 
   const argumentsGroup = detailGroup('コンストラクタの引数');
   if (node.parameters.length) {
@@ -547,6 +609,12 @@ for (const entry of entries) {
   treePane.appendChild(entry.wrapper);
 }
 const orderedProviders = [...providers.values()].sort((a, b) => a.name.localeCompare(b.name));
+const scopeLabel = providerScope.pullRequest ? 'PR #' + providerScope.pullRequest + 'の変更Dartファイルが起点' : 'CLIで指定した範囲が起点';
+document.getElementById('provider-scope-summary').textContent =
+  (providerScope.pullRequest ? 'PR #' + providerScope.pullRequest : '調査範囲') + ' · ' + orderedProviders.length + '件';
+const scopeList = document.getElementById('provider-file-scope');
+appendText(scopeList, 'li', scopeLabel);
+for (const file of changedFiles) appendText(scopeList, 'li', file);
 providerSearch.addEventListener('input', listProviders);
 document.getElementById('widget-mode').addEventListener('click', () => {
   if (selectedButton) selectedButton.click();
@@ -705,3 +773,121 @@ String _rootRelativePath(
   }
   return filePath;
 }
+
+const _mermaidScript = r'''
+function widgetAccessLabel(widget, providerKey) {
+  return widget.providers.find(provider => provider.key === providerKey)?.accessKinds.join(' / ') ?? '';
+}
+
+class DependencyDiagram {
+  constructor(kind, entry) {
+    this.nodes = new Map();
+    this.edges = new Set();
+    this.selected = this.node(kind, entry);
+  }
+
+  node(kind, entry) {
+    const key = JSON.stringify([kind, entry.key]);
+    if (!this.nodes.has(key)) {
+      this.nodes.set(key, {id: 'n' + this.nodes.size, label: kind + ' · ' + entry.name, kind});
+    }
+    return this.nodes.get(key).id;
+  }
+
+  edge(fromKind, from, toKind, to, label) {
+    const source = this.node(fromKind, from);
+    const target = this.node(toKind, to);
+    this.edges.add(source + ' -->' + (label ? '|' + mermaidLabel(label) + '|' : '') + ' ' + target);
+  }
+
+  source() {
+    const nodes = [...this.nodes.values()].map(({id, label, kind}) =>
+      id + '["' + mermaidLabel(label) + '"]' +
+      (kind === 'Provider' ? ':::provider' : ''));
+    return [
+      'flowchart LR',
+      ...nodes,
+      ...this.edges,
+      'classDef provider fill:#fff4da,stroke:#966300,color:#30230e',
+      'classDef selected stroke:#0969da,stroke-width:3px',
+      'class ' + this.selected + ' selected',
+    ].join('\n');
+  }
+}
+
+function mermaidLabel(text) {
+  return text.replace(/["#&<>|\r\n]/g, character => '#' + character.charCodeAt(0) + ';');
+}
+
+let mermaidReady;
+let diagramNumber = 0;
+function loadMermaid() {
+  if (!mermaidReady) {
+    mermaidReady = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.15.0/dist/mermaid.min.js';
+      script.crossOrigin = 'anonymous';
+      script.integrity = 'sha384-yQ4mmBBT+vhTAwjFH0toJXNYJ6O4usWnt6EPIdWwrRvx2V/n5lXuDZQwQFeSFydF';
+      script.onload = () => {
+        if (!window.mermaid) {
+          reject(new Error('Mermaid is unavailable'));
+          return;
+        }
+        window.mermaid.initialize({startOnLoad: false, securityLevel: 'strict', htmlLabels: false,
+          flowchart: {useMaxWidth: false}});
+        resolve(window.mermaid);
+      };
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+  return mermaidReady;
+}
+
+function showDiagram(diagram) {
+  if (!diagram.edges.size) return;
+  const panel = appendText(detailPane, 'details', '', 'detail-group dependency-diagram');
+  appendText(panel, 'summary', '依存関係図（Mermaid）');
+  appendText(panel, 'p', '矢印は、生成・参照する側から相手に向かう。', 'scope-note');
+  const actions = appendText(panel, 'div', '', 'diagram-actions');
+  const copy = appendText(actions, 'button', 'Mermaidソースをコピー', 'copy-path');
+  const status = appendText(actions, 'span', '', 'scope-note');
+  status.setAttribute('role', 'status');
+  const output = appendText(panel, 'div', '', 'diagram-output');
+  const source = diagram.source();
+  const sourcePanel = appendText(panel, 'details', '');
+  appendText(sourcePanel, 'summary', 'Mermaidソースを表示');
+  const sourceText = appendText(sourcePanel, 'pre', source, 'diagram-source');
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(source);
+      status.textContent = 'コピーしました。';
+    } catch (_) {
+      sourcePanel.open = true;
+      const range = document.createRange();
+      range.selectNodeContents(sourceText);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      status.textContent = '選択したソースをコピーしてください。';
+    }
+  });
+  panel.addEventListener('toggle', async function render() {
+    if (!panel.open) return;
+    panel.removeEventListener('toggle', render);
+    status.textContent = '依存関係図を読み込み中…';
+    try {
+      const mermaid = await loadMermaid();
+      if (!panel.isConnected) return;
+      const {svg} = await mermaid.render('dependency-diagram-' + (++diagramNumber), source);
+      const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      if (parsed.documentElement.localName !== 'svg') throw new Error('Invalid diagram SVG');
+      output.replaceChildren(document.importNode(parsed.documentElement, true));
+      status.textContent = '';
+    } catch (_) {
+      status.textContent = '図を描画できませんでした。Mermaidソースを利用できます。';
+      sourcePanel.open = true;
+    }
+  });
+}
+''';

@@ -75,6 +75,26 @@ void main() {
     expect(html, contains('fooProvider'));
   });
 
+  test('identifies PR scope and the Providers seeded from analyzed files', () {
+    const provider = ProviderUsage(
+      name: 'fooProvider',
+      filePath: 'lib/foo.dart',
+    );
+    final html = renderHtml(
+      [],
+      pullRequest: '42',
+      changedFiles: {'lib/foo.dart'},
+      declaredProviderKeys: {provider.key},
+      providerGraph: {provider: []},
+    );
+
+    expect(html, contains('"pullRequest":"42"'));
+    expect(html, contains('"declaredKeys":["lib/foo.dart#fooProvider"]'));
+    expect(html, contains('const changedFiles = new Set(["lib/foo.dart"]);'));
+    expect(html, contains('依存関係図（Mermaid）'));
+    expect(html, contains('Mermaidソースをコピー'));
+  });
+
   test('renders multiple roots', () {
     const nodeA = WidgetNode(
       className: 'WidgetA',
