@@ -62,6 +62,18 @@ void main() {
     },
   );
 
+  test(
+    'collects Provider dependencies from a handwritten initializer',
+    () async {
+      final scanner = ProviderScanner();
+      final providers = await scanner.declaredIn(result.unit);
+      final derived = providers.singleWhere((p) => p.name == 'derivedProvider');
+      final references = await scanner.dependencies(derived);
+      expect(references.single.name, 'fooProvider');
+      expect(references.single.accessKinds, {'watch'});
+    },
+  );
+
   test('leaf widget with no ref usage has empty provider list', () async {
     final build = findBuildMethod('SampleLeafWidget');
     final scan = await scanBuildMethod(build);

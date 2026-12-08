@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:path/path.dart' as p;
 
+import '../analysis/widget_references.dart';
 import '../models/widget_node.dart';
+import '../models/provider_usage.dart';
 import 'github_source.dart';
 
 String renderHtml(
@@ -10,6 +12,9 @@ String renderHtml(
   String? projectRoot,
   GitHubSource? githubSource,
   String projectPackageName = 'widget_graph',
+  Map<ProviderUsage, List<ProviderUsage>> providerGraph = const {},
+  Set<String> changedFiles = const {},
+  Map<WidgetNode, List<WidgetReference>> references = const {},
 }) {
   // typeDisplayなどに `</script>` が含まれていてもscriptタグを閉じてしまわ
   // ないようエスケープする。
@@ -21,6 +26,38 @@ String renderHtml(
         )
         .toList(),
   ).replaceAll('</', r'<\/');
+
+  final providerData = jsonEncode([
+    for (final entry in providerGraph.entries)
+      {
+        ..._providerToJson(entry.key, githubSource),
+        'dependencies': [
+          for (final dependency in entry.value)
+            _providerToJson(dependency, githubSource),
+        ],
+      },
+  ]).replaceAll('</', r'<\/');
+  final referenceData = jsonEncode([
+    for (final entry in references.entries)
+      {
+        'key': jsonEncode([entry.key.filePath, entry.key.className]),
+        'sites': [
+          for (final site in entry.value)
+            {
+              'label': site.label,
+              'path': _rootRelativePath(
+                site.path,
+                projectRoot,
+                projectPackageName,
+              ),
+              'line': site.line,
+              'url': githubSource?.permalink(site.path, site.line),
+            },
+        ],
+      },
+  ]).replaceAll('</', r'<\/');
+  final changedData = jsonEncode(changedFiles.toList())
+      .replaceAll('</', r'<\/');
 
   return '''
 <!DOCTYPE html>
@@ -47,7 +84,11 @@ String renderHtml(
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
   .toolbar button, .copy-path { border: 1px solid var(--line); border-radius: 5px; background: var(--surface); padding: 4px 8px; cursor: pointer; font-size: 12px; }
   #search-status { color: var(--muted); font-size: 12px; margin-left: auto; }
-  #tree-pane { overflow: auto; padding: 10px 12px; }
+  #provider-pane, #tree-pane { overflow: auto; padding: 10px 12px; }
+  .provider-row { display: block; width: 100%; overflow-wrap: anywhere; }
+  .scope-note { font-size: 12px; color: var(--muted); }
+  .mode-switch { display: flex; gap: 6px; margin-bottom: 12px; }
+  .mode-switch [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
   #detail-pane { overflow: auto; padding: 28px; }
   .tree-node { min-width: max-content; }
   .tree-row { min-height: 32px; display: flex; align-items: center; gap: 4px; }
@@ -96,6 +137,11 @@ String renderHtml(
 <main id="layout">
   <aside class="sidebar" aria-label="Widget一覧">
     <div class="tree-tools">
+      <div class="mode-switch">
+        <button id="widget-mode" class="copy-path" type="button" aria-pressed="true">Widgetツリー</button>
+        <button id="provider-mode" class="copy-path" type="button" aria-pressed="false">Provider一覧</button>
+      </div>
+      <div id="widget-tools">
       <label for="tree-search">Widgetを探す</label>
       <input id="tree-search" type="search" placeholder="Widget名または使用するProvider名" autocomplete="off" spellcheck="false" aria-controls="tree-pane">
       <div class="toolbar">
@@ -103,7 +149,13 @@ String renderHtml(
         <button id="collapse-all" type="button">すべて閉じる</button>
         <span id="search-status" role="status"></span>
       </div>
+      </div>
+      <div id="provider-tools" hidden>
+        <label for="provider-search">Provider名で検索</label>
+        <input id="provider-search" type="search" autocomplete="off" spellcheck="false">
+      </div>
     </div>
+    <nav id="provider-pane" aria-label="Provider一覧" hidden></nav>
     <nav id="tree-pane" aria-label="Widgetの構成"></nav>
   </aside>
   <section id="detail-pane" aria-label="選んだWidgetの詳細"><p class="empty">表示するWidgetがありません。</p></section>
@@ -116,6 +168,15 @@ const detailPane = document.getElementById('detail-pane');
 const search = document.getElementById('tree-search');
 const searchStatus = document.getElementById('search-status');
 const providerTooltip = document.getElementById('provider-tooltip');
+const providerGraph = $providerData;
+const changedFiles = new Set($changedData);
+const widgetReferences = new Map($referenceData.map(entry => [entry.key, entry.sites]));
+const providerPane = document.getElementById('provider-pane');
+const providerSearch = document.getElementById('provider-search');
+const providers = new Map();
+const providerConsumers = new Map();
+const widgetConsumers = new Map();
+let currentProvider = null;
 const providerKinds = ['watch', 'read', 'listen'];
 let query = '';
 let selectedButton = null;
@@ -162,6 +223,9 @@ function showProviders(group, providers, showAccess) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     } else appendText(item, 'span', provider.name);
+    const inspect = appendText(item, 'button', '依存関係を見る', 'copy-path');
+    inspect.setAttribute('aria-label', provider.name + 'の依存関係を見る');
+    inspect.addEventListener('click', () => openProvider(providers.get(provider.key)));
     const findUsers = appendText(item, 'button', '利用Widgetを検索', 'copy-path');
     findUsers.setAttribute('aria-label', provider.name + 'を使うWidgetを検索');
     findUsers.addEventListener('click', () => {
@@ -175,6 +239,88 @@ function showProviders(group, providers, showAccess) {
   }
 }
 
+function setMode(providerMode) {
+  document.getElementById('widget-mode').setAttribute('aria-pressed', !providerMode);
+  document.getElementById('provider-mode').setAttribute('aria-pressed', providerMode);
+  document.getElementById('widget-tools').hidden = providerMode;
+  document.getElementById('provider-tools').hidden = !providerMode;
+  treePane.hidden = providerMode;
+  providerPane.hidden = !providerMode;
+}
+
+function listProviders() {
+  const term = providerSearch.value.trim().toLowerCase();
+  providerPane.replaceChildren();
+  for (const provider of orderedProviders) {
+    if (!provider.name.toLowerCase().includes(term)) continue;
+    const changed = changedFiles.has(provider.path) || changedFiles.has(provider.generatedPath);
+    const button = appendText(providerPane, 'button', provider.name + (changed ? ' （PRで変更）' : ''), 'select-node provider-row');
+    button.title = provider.path || '';
+    if (currentProvider === provider.key) button.setAttribute('aria-current', 'true');
+    button.addEventListener('click', () => openProvider(provider));
+  }
+  if (!providerPane.childElementCount) appendText(providerPane, 'p', '一致するProviderがありません。', 'empty');
+}
+
+function showProviderRelations(title, relations) {
+  const group = detailGroup(title);
+  if (!relations?.length) {
+    appendText(group, 'p', '解析した範囲に参照はありません。', 'empty');
+    return;
+  }
+  const list = appendText(group, 'ul', '', 'provider-list');
+  for (const {provider, accessKinds} of relations) {
+    const row = appendText(list, 'li', '');
+    const button = appendText(row, 'button', provider.name, 'copy-path');
+    button.title = provider.path || '';
+    button.addEventListener('click', () => openProvider(provider));
+    for (const kind of accessKinds) appendText(row, 'span', kind, 'provider-access ' + kind);
+  }
+}
+
+function openProvider(provider) {
+  setMode(true);
+  currentProvider = provider.key;
+  if (!provider.name.toLowerCase().includes(providerSearch.value.trim().toLowerCase())) {
+    providerSearch.value = '';
+  }
+  listProviders();
+  detailPane.replaceChildren();
+  appendText(detailPane, 'h2', provider.name);
+  if (provider.permalink) {
+    const link = appendText(detailPane, 'a', provider.path);
+    link.href = provider.permalink;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  } else if (provider.path) appendText(detailPane, 'p', provider.path, 'file-path');
+  appendText(detailPane, 'p', '利用元はこの出力で解析したWidgetとProviderから集計。', 'scope-note');
+  showProviderRelations('このProviderが参照するProvider',
+    provider.dependencies?.map(reference => ({provider: providers.get(reference.key), accessKinds: reference.accessKinds})));
+  showProviderRelations('このProviderを参照するProvider', providerConsumers.get(provider.key));
+  const directWidgets = widgetConsumers.get(provider.key);
+  showRelations('このProviderを直接参照するWidget', directWidgets, '解析した範囲に利用Widgetはありません。');
+  const indirectWidgets = new Map();
+  const seen = new Set([provider.key]);
+  const pending = [{key: provider.key, via: []}];
+  for (const {key, via} of pending) {
+    for (const {provider: consumer} of providerConsumers.get(key) ?? []) {
+      if (seen.has(consumer.key)) continue;
+      seen.add(consumer.key);
+      const path = [...via, consumer.name];
+      pending.push({key: consumer.key, via: path});
+      for (const widget of widgetConsumers.get(consumer.key)?.values() ?? []) {
+        if (!indirectWidgets.has(widget.key)) {
+          indirectWidgets.set(widget.key, {...widget, summary: path.join(' → ') + ' → ' + widget.name});
+        }
+      }
+    }
+  }
+  if (indirectWidgets.size) {
+    showRelations('別のProviderを経由して参照するWidget', indirectWidgets, '');
+  }
+  detailPane.scrollTop = 0;
+}
+
 function showRelations(title, related, emptyText) {
   const group = detailGroup(title);
   if (!related?.size) {
@@ -182,7 +328,7 @@ function showRelations(title, related, emptyText) {
     return;
   }
   for (const entry of related.values()) {
-    const button = appendText(group, 'button', entry.name, 'copy-path');
+    const button = appendText(group, 'button', entry.summary ?? entry.name, 'copy-path');
     button.title = entry.path;
     button.addEventListener('click', () => {
       if (query) {
@@ -242,6 +388,22 @@ function showDetails(node, referencedFromFile, entry) {
 
   showRelations('このWidgetが生成するWidget', dependencies.get(entry.key), '解析した範囲に生成箇所はありません。');
   showRelations('このWidgetを生成するWidget', callers.get(entry.key), '解析した範囲に呼び出し元はありません。');
+
+  const sites = widgetReferences.get(entry.key);
+  if (sites?.length) {
+    const group = detailGroup('プロジェクト内の呼び出し箇所');
+    const list = appendText(group, 'ul', '', 'provider-list');
+    for (const site of sites) {
+      const item = appendText(list, 'li', '');
+      const text = (site.label ? site.label + ' · ' : '') + site.path + ':' + site.line;
+      if (site.url) {
+        const link = appendText(item, 'a', text);
+        link.href = site.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+      } else appendText(item, 'span', text);
+    }
+  }
 
   const argumentsGroup = detailGroup('コンストラクタの引数');
   if (node.parameters.length) {
@@ -303,11 +465,13 @@ function renderNode(edge, expanded, referencedFromFile) {
   if (!hasChildren) row.classList.add('leaf');
   const select = document.createElement('button');
   select.type = 'button'; select.className = 'select-node';
-  select.textContent = node.className + (node.isCircular ? '（循環参照）' : '');
+  select.textContent = node.className + (node.isCircular ? '（循環参照）' : '') +
+    (changedFiles.has(node.rootRelativePath) ? ' （PRで変更）' : '');
   select.addEventListener('click', () => {
     if (selectedButton) selectedButton.removeAttribute('aria-current');
     selectedButton = select;
     select.setAttribute('aria-current', 'true');
+    setMode(false);
     showDetails(node, referencedFromFile, entry);
   });
   row.append(toggle, select);
@@ -338,6 +502,7 @@ function renderNode(edge, expanded, referencedFromFile) {
     name: node.className, path: node.rootRelativePath,
     key: JSON.stringify([node.filePath, node.className]),
     isArgument: edge.isConstructorArgument,
+    providers: node.providers,
     searchTerms: [node.className, ...node.providers.map(p => p.name)].map(term => term.toLowerCase()),
     expanded,
   };
@@ -359,6 +524,10 @@ function addRelation(index, from, to) {
   index.get(from.key).set(to.key, to);
 }
 function indexRelations(entry, creator) {
+  for (const provider of entry.providers) {
+    if (!providers.has(provider.key)) providers.set(provider.key, provider);
+    addRelation(widgetConsumers, provider, entry);
+  }
   for (const child of entry.branches) {
     const owner = child.isArgument ? creator : entry;
     addRelation(dependencies, owner, child);
@@ -366,11 +535,39 @@ function indexRelations(entry, creator) {
     indexRelations(child, owner);
   }
 }
+for (const provider of providerGraph) {
+  providers.set(provider.key, provider);
+  for (const dependency of provider.dependencies) {
+    if (!providerConsumers.has(dependency.key)) providerConsumers.set(dependency.key, []);
+    providerConsumers.get(dependency.key).push({provider, accessKinds: dependency.accessKinds});
+  }
+}
 for (const entry of entries) {
   indexRelations(entry, entry);
   treePane.appendChild(entry.wrapper);
 }
+const orderedProviders = [...providers.values()].sort((a, b) => a.name.localeCompare(b.name));
+providerSearch.addEventListener('input', listProviders);
+document.getElementById('widget-mode').addEventListener('click', () => {
+  if (selectedButton) selectedButton.click();
+  else {
+    setMode(false);
+    detailPane.replaceChildren();
+    appendText(detailPane, 'p', '表示するWidgetがありません。', 'empty');
+  }
+});
+document.getElementById('provider-mode').addEventListener('click', () => {
+  const provider = providers.get(currentProvider) || orderedProviders[0];
+  if (provider) openProvider(provider);
+  else {
+    setMode(true);
+    listProviders();
+    detailPane.replaceChildren();
+    appendText(detailPane, 'p', '表示するProviderがありません。', 'empty');
+  }
+});
 if (entries.length) entries[0].select.click();
+else if (orderedProviders.length) openProvider(orderedProviders[0]);
 
 function filterTree(entry) {
   const matches = !!query && entry.searchTerms.some(term => term.includes(query));
@@ -433,16 +630,7 @@ Map<String, dynamic> _nodeToJson(
     ],
     'providers': [
       for (final provider in node.providers)
-        {
-          'name': provider.name,
-          'filePath': provider.filePath,
-          'line': provider.line,
-          'accessKinds': provider.accessKinds.toList(),
-          'permalink': githubSource?.permalink(
-            provider.filePath,
-            provider.line,
-          ),
-        },
+        _providerToJson(provider, githubSource),
     ],
     'children': [
       for (final edge in node.children)
@@ -466,6 +654,31 @@ Map<String, dynamic> _nodeToJson(
     ],
   };
 }
+
+Map<String, dynamic> _providerToJson(
+  ProviderUsage provider,
+  GitHubSource? githubSource,
+) => {
+  'key': provider.key,
+  'name': provider.name,
+  'filePath': provider.filePath,
+  'path': (provider.sourcePath ?? provider.filePath) == null
+      ? null
+      : _rootRelativePath(
+          (provider.sourcePath ?? provider.filePath)!,
+          githubSource?.root,
+          '',
+        ),
+  'generatedPath': provider.filePath == null
+      ? null
+      : _rootRelativePath(provider.filePath!, githubSource?.root, ''),
+  'line': provider.line,
+  'accessKinds': provider.accessKinds.toList(),
+  'permalink': githubSource?.permalink(
+    provider.sourcePath ?? provider.filePath,
+    provider.sourceLine ?? provider.line,
+  ),
+};
 
 String _rootRelativePath(
   String filePath,

@@ -20,6 +20,7 @@ class WidgetTreeBuilder {
   /// 見えている子(コンストラクタ引数として渡されたWidget)はそのまま
   /// 反映するが、そのWidget自身のSDK側build()実装までは展開しない。
   final String projectPackageName;
+  final providerScanner = ProviderScanner();
 
   final Map<String, WidgetNode> _cache = {};
   final Set<String> _inProgress = {};
@@ -51,7 +52,7 @@ class WidgetTreeBuilder {
       var providers = const <ProviderUsage>[];
 
       if (buildMethod != null) {
-        providers = (await scanBuildMethod(buildMethod)).providers;
+        providers = await providerScanner.scan(buildMethod.body);
         final directRoots = _directWidgetChildCreations(buildMethod.body);
         children = [
           for (final child in directRoots)
