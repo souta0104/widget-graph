@@ -6,11 +6,13 @@ class WidgetChildEdge {
     required this.node,
     this.condition,
     this.instantiatedFrom,
+    this.isConstructorArgument = false,
   });
 
   final WidgetNode node;
   final String? condition;
   final String? instantiatedFrom;
+  final bool isConstructorArgument;
 }
 
 class WidgetNode {

@@ -109,6 +109,7 @@ class WidgetTreeBuilder {
       final passedChildren = [
         for (final child in directChildren)
           WidgetChildEdge(
+            isConstructorArgument: true,
             node: await _buildFromCreation(child.creation),
             condition: child.condition,
             instantiatedFrom: child.creation

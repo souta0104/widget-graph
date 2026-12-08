@@ -162,13 +162,45 @@ function showProviders(group, providers, showAccess) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
     } else appendText(item, 'span', provider.name);
+    const findUsers = appendText(item, 'button', '利用Widgetを検索', 'copy-path');
+    findUsers.setAttribute('aria-label', provider.name + 'を使うWidgetを検索');
+    findUsers.addEventListener('click', () => {
+      search.value = provider.name;
+      search.dispatchEvent(new Event('input'));
+      search.focus();
+    });
     if (showAccess) {
       for (const kind of provider.accessKinds) appendText(item, 'span', kind, 'provider-access ' + kind);
     }
   }
 }
 
-function showDetails(node, referencedFromFile) {
+function showRelations(title, related, emptyText) {
+  const group = detailGroup(title);
+  if (!related?.size) {
+    appendText(group, 'p', emptyText, 'empty');
+    return;
+  }
+  for (const entry of related.values()) {
+    const button = appendText(group, 'button', entry.name, 'copy-path');
+    button.title = entry.path;
+    button.addEventListener('click', () => {
+      if (query) {
+        search.value = '';
+        search.dispatchEvent(new Event('input'));
+      }
+      for (let parent = entry.parent; parent; parent = parent.parent) {
+        parent.expanded = true;
+        setExpanded(parent, true);
+      }
+      entry.select.click();
+      entry.select.focus({preventScroll: true});
+      entry.select.scrollIntoView({block: 'nearest'});
+    });
+  }
+}
+
+function showDetails(node, referencedFromFile, entry) {
   detailPane.replaceChildren();
   appendText(detailPane, 'h2', node.className);
   const paths = appendText(detailPane, 'dl', '', 'source-paths');
@@ -207,6 +239,9 @@ function showDetails(node, referencedFromFile) {
   const direct = detailGroup('このWidgetが使うProvider');
   if (node.providers.length) showProviders(direct, node.providers, true);
   else appendText(direct, 'p', '直接使うProviderはありません。', 'empty');
+
+  showRelations('このWidgetが生成するWidget', dependencies.get(entry.key), '解析した範囲に生成箇所はありません。');
+  showRelations('このWidgetを生成するWidget', callers.get(entry.key), '解析した範囲に呼び出し元はありません。');
 
   const argumentsGroup = detailGroup('コンストラクタの引数');
   if (node.parameters.length) {
@@ -273,7 +308,7 @@ function renderNode(edge, expanded, referencedFromFile) {
     if (selectedButton) selectedButton.removeAttribute('aria-current');
     selectedButton = select;
     select.setAttribute('aria-current', 'true');
-    showDetails(node, referencedFromFile);
+    showDetails(node, referencedFromFile, entry);
   });
   row.append(toggle, select);
   for (const kind of providerKinds) {
@@ -300,10 +335,13 @@ function renderNode(edge, expanded, referencedFromFile) {
   }
   const entry = {
     wrapper, toggle, select, children, branches,
-    name: node.className,
+    name: node.className, path: node.rootRelativePath,
+    key: JSON.stringify([node.filePath, node.className]),
+    isArgument: edge.isConstructorArgument,
     searchTerms: [node.className, ...node.providers.map(p => p.name)].map(term => term.toLowerCase()),
     expanded,
   };
+  for (const branch of branches) branch.parent = entry;
   setExpanded(entry, entry.expanded);
   toggle.addEventListener('click', () => {
     const expanded = children.hidden;
@@ -314,7 +352,24 @@ function renderNode(edge, expanded, referencedFromFile) {
 }
 
 const entries = roots.map(node => renderNode({node, condition: null}, true, null));
-for (const entry of entries) treePane.appendChild(entry.wrapper);
+const dependencies = new Map();
+const callers = new Map();
+function addRelation(index, from, to) {
+  if (!index.has(from.key)) index.set(from.key, new Map());
+  index.get(from.key).set(to.key, to);
+}
+function indexRelations(entry, creator) {
+  for (const child of entry.branches) {
+    const owner = child.isArgument ? creator : entry;
+    addRelation(dependencies, owner, child);
+    addRelation(callers, child, owner);
+    indexRelations(child, owner);
+  }
+}
+for (const entry of entries) {
+  indexRelations(entry, entry);
+  treePane.appendChild(entry.wrapper);
+}
 if (entries.length) entries[0].select.click();
 
 function filterTree(entry) {
@@ -393,6 +448,7 @@ Map<String, dynamic> _nodeToJson(
       for (final edge in node.children)
         {
           'condition': edge.condition,
+          'isConstructorArgument': edge.isConstructorArgument,
           'instantiatedFrom': edge.instantiatedFrom == null
               ? null
               : _rootRelativePath(
