@@ -48,17 +48,21 @@ void main() {
     expect(ambiguous.candidateFilePaths, hasLength(2));
   });
 
-  test('resolveWidget with filePath disambiguates duplicate names', () {
+  test('resolveFile limits name lookup to the given file', () {
     final targetFile = p.join(scanTargetDir, 'private_widget_b.dart');
-    final resolution = resolveWidget(
-      scanTargetDir,
-      '_SharedName',
-      filePath: targetFile,
-    );
+    final resolution = resolveFile(targetFile, className: '_SharedName');
 
     expect(resolution, isA<ResolvedRoots>());
     final roots = (resolution as ResolvedRoots).roots;
     expect(roots.single.filePath, targetFile);
+  });
+
+  test('resolveFile without a class name lists only public classes', () {
+    final targetFile = p.join(scanTargetDir, 'private_widget_b.dart');
+
+    final resolution = resolveFile(targetFile) as ResolvedRoots;
+
+    expect(resolution.roots, isEmpty);
   });
 
   test('resolveWidget reports not found for unknown class name', () {

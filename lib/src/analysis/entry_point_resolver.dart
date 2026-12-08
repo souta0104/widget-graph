@@ -39,18 +39,24 @@ EntryPointResolution resolveDir(String targetDir) {
   return resolveAll(targetDir);
 }
 
-EntryPointResolution resolveWidget(
-  String libRootDir,
-  String className, {
-  String? filePath,
-}) {
-  var candidates = _allClassLocations(libRootDir)
+EntryPointResolution resolveFile(String filePath, {String? className}) {
+  final locations = findClassDeclarations(filePath);
+  if (className != null) return _resolveClassName(locations, className);
+  return ResolvedRoots(
+    locations.where((loc) => _isPublic(loc.className)).toList(),
+  );
+}
+
+EntryPointResolution resolveWidget(String libRootDir, String className) =>
+    _resolveClassName(_allClassLocations(libRootDir), className);
+
+EntryPointResolution _resolveClassName(
+  List<ClassLocation> locations,
+  String className,
+) {
+  final candidates = locations
       .where((loc) => loc.className == className)
       .toList();
-
-  if (filePath != null) {
-    candidates = candidates.where((loc) => loc.filePath == filePath).toList();
-  }
 
   if (candidates.isEmpty) return WidgetNotFound(className);
   if (candidates.length > 1) {

@@ -21,11 +21,10 @@ Future<int> runCli(
   required void Function(String) stderrWriter,
 }) async {
   final parser = ArgParser()
+    ..addFlag('help', abbr: 'h', negatable: false)
     ..addFlag('all', negatable: false)
-    ..addOption('dir')
     ..addOption('widget')
-    ..addOption('file')
-    ..addOption('export');
+    ..addOption('html');
 
   final ArgResults args;
   try {
@@ -35,37 +34,77 @@ Future<int> runCli(
     return 64;
   }
 
-  final scopeOptionsGiven = [
-    args['all'] == true,
-    args['dir'] != null,
-    args['widget'] != null,
-  ].where((given) => given).length;
+  if (arguments.isEmpty || args.flag('help')) {
+    stdoutWriter(_help);
+    return 0;
+  }
 
-  if (scopeOptionsGiven == 0) {
-    stderrWriter('--all, --dir, --widget のいずれか1つを指定してください');
+  final all = args.flag('all');
+  final className = args.option('widget');
+  final htmlPath = args.option('html');
+  if (all ? args.rest.isNotEmpty : args.rest.length != 1) {
+    stderrWriter('対象を1つ指定するか、--all を指定してください。使い方は --help で確認できます');
     return 64;
   }
-  if (scopeOptionsGiven > 1) {
-    stderrWriter('--all, --dir, --widget は同時に指定できません');
+  if (htmlPath != null && htmlPath.trim().isEmpty) {
+    stderrWriter('--html には出力ファイルのパスを指定してください');
     return 64;
   }
 
   final projectRoot = Directory.current.path;
   final libRoot = p.join(projectRoot, 'lib');
-  final projectPackageName = _readProjectPackageName(projectRoot);
+  final target = all ? null : args.rest.single;
+  final targetPath = target != null && _isPath(target)
+      ? p.normalize(p.join(projectRoot, target))
+      : null;
+  final pathType = targetPath == null
+      ? null
+      : FileSystemEntity.typeSync(targetPath);
+  if (pathType == FileSystemEntityType.notFound) {
+    stderrWriter('指定されたパスが見つかりません: $target');
+    return 1;
+  }
+  final isDartFile =
+      pathType == FileSystemEntityType.file &&
+      p.extension(targetPath!) == '.dart';
+  if (className != null && (!isDartFile || className.trim().isEmpty)) {
+    stderrWriter('--widget は Dart ファイルの指定と一緒に使い、クラス名を指定してください');
+    return 64;
+  }
+  if (targetPath != null &&
+      !isDartFile &&
+      pathType != FileSystemEntityType.directory) {
+    stderrWriter('Dart ファイルまたはディレクトリを指定してください: $target');
+    return 1;
+  }
 
+  final String projectPackageName;
+  try {
+    projectPackageName = _readProjectPackageName(projectRoot);
+  } on FileSystemException {
+    stderrWriter('pubspec.yaml を読み込めません。解析対象のプロジェクトルートで実行してください: $projectRoot');
+    return 1;
+  } on StateError catch (e) {
+    stderrWriter(e.message.toString());
+    return 1;
+  }
+
+  final isSingleWidgetTarget =
+      className != null || (target != null && targetPath == null);
   final EntryPointResolution resolution;
-  if (args['all'] == true) {
-    resolution = resolveAll(libRoot);
-  } else if (args['dir'] != null) {
-    resolution = resolveDir(p.join(projectRoot, args['dir'] as String));
-  } else {
-    final filePathArg = args['file'] as String?;
-    resolution = resolveWidget(
-      libRoot,
-      args['widget'] as String,
-      filePath: filePathArg == null ? null : p.join(projectRoot, filePathArg),
-    );
+  try {
+    if (all) {
+      resolution = resolveAll(libRoot);
+    } else if (targetPath == null) {
+      resolution = resolveWidget(libRoot, target!);
+    } else if (isDartFile) {
+      resolution = resolveFile(targetPath, className: className);
+    } else {
+      resolution = resolveDir(targetPath);
+    }
+  } on FileSystemException catch (e) {
+    stderrWriter('解析対象を読み込めません: ${e.message} (${e.path ?? target ?? libRoot})');
+    return 1;
   }
 
   switch (resolution) {
@@ -75,9 +114,11 @@ Future<int> runCli(
     case AmbiguousWidgetName(:final className, :final candidateFilePaths):
       stderrWriter('クラス名 "$className" が複数のファイルに存在します:');
       for (final path in candidateFilePaths) {
-        stderrWriter('  $path');
+        final relativePath = p.relative(path, from: projectRoot);
+        stderrWriter(
+          '  widget_graph ${_shellArgument(relativePath)} --widget ${_shellArgument(className)}',
+        );
       }
-      stderrWriter('--file <path> で絞り込んでください');
       return 1;
     case ResolvedRoots(:final roots):
       if (roots.isEmpty) {
@@ -86,12 +127,10 @@ Future<int> runCli(
       }
 
       final collection = createAnalysisContextCollection(
-        includedPaths: roots.map((r) => r.filePath).toList(),
+        includedPaths: roots.map((r) => r.filePath).toSet().toList(),
       );
       final builder = WidgetTreeBuilder(projectPackageName: projectPackageName);
-      final outputs = <String>[];
       final trees = <WidgetNode>[];
-      final isSingleWidgetTarget = args['widget'] != null;
 
       for (final root in roots) {
         final context = collection.contextFor(root.filePath);
@@ -119,22 +158,18 @@ Future<int> runCli(
           continue;
         }
 
-        final tree = await builder.build(element);
-        trees.add(tree);
-        outputs.add(renderText(tree));
+        trees.add(await builder.build(element));
       }
 
-      if (outputs.isEmpty) {
+      if (trees.isEmpty) {
         stderrWriter('対象範囲にpublicなWidgetクラスが見つかりませんでした');
         return 1;
       }
 
-      stdoutWriter(outputs.join('\n\n'));
-
-      final requestedExportPath = args['export'] as String?;
-      if (requestedExportPath != null) {
-        final exportPath = _resolveExportPath(requestedExportPath, args);
-        final file = File(exportPath);
+      if (htmlPath == null) {
+        stdoutWriter(trees.map(renderText).join('\n\n'));
+      } else {
+        final file = File(htmlPath);
         final absoluteExportPath = file.absolute.path;
         try {
           file.parent.createSync(recursive: true);
@@ -157,59 +192,35 @@ Future<int> runCli(
   }
 }
 
-String _resolveExportPath(String requestedPath, ArgResults args) {
-  if (p.extension(requestedPath).isNotEmpty) {
-    return requestedPath;
-  }
+const _help = '''
+Widget の子 Widget と Provider を調べる。
 
-  final now = DateTime.now();
-  final timestamp =
-      '${now.year}${_twoDigits(now.month)}${_twoDigits(now.day)}-'
-      '${_twoDigits(now.hour)}${_twoDigits(now.minute)}${_twoDigits(now.second)}'
-      '${now.millisecond.toString().padLeft(3, '0')}'
-      '${now.microsecond.toString().padLeft(3, '0')}';
-  final prefix = _safeFileNamePart(p.basename(requestedPath));
-  final fileNamePrefix = prefix.isEmpty ? 'widget_graph' : prefix;
-  final target = _exportTargetName(args);
-  final fileName = '${fileNamePrefix}_${timestamp}_$target.html';
-  final directory = p.dirname(requestedPath);
+使い方:
+  widget_graph <Widget名 | Dartファイル | ディレクトリ> [--html <ファイル>]
+  widget_graph <Dartファイル> --widget <Widget名> [--html <ファイル>]
+  widget_graph --all [--html <ファイル>]
+  widget_graph -h | --help
 
-  return directory == '.' ? fileName : p.join(directory, fileName);
+例:
+  widget_graph CheckoutPage
+  widget_graph lib/checkout/checkout_page.dart
+  widget_graph lib/checkout/ --html checkout.html
+
+解析対象のプロジェクトルートで実行する。
+パスは .、..、/ を含む指定、または .dart で終わるファイル名で指定する。
+''';
+
+bool _isPath(String target) =>
+    target.contains('/') ||
+    target.contains(p.separator) ||
+    target == '.' ||
+    target == '..' ||
+    target.endsWith('.dart');
+
+String _shellArgument(String argument) {
+  if (RegExp(r'^[A-Za-z0-9_./-]+$').hasMatch(argument)) return argument;
+  return "'${argument.replaceAll("'", "'\\''")}'";
 }
-
-String _exportTargetName(ArgResults args) {
-  if (args['all'] == true) return 'all';
-
-  final directory = args['dir'] as String?;
-  if (directory != null) {
-    final segments = p
-        .split(p.normalize(directory))
-        .where(
-          (segment) => segment.isNotEmpty && segment != '.' && segment != '..',
-        )
-        .toList();
-    final relevantSegments = segments.length > 3
-        ? segments.sublist(segments.length - 3)
-        : segments;
-    final target = _safeFileNamePart(relevantSegments.join('-'));
-    return target.isEmpty ? 'dir' : 'dir-$target';
-  }
-
-  final widget = _safeFileNamePart(args['widget'] as String? ?? 'widget');
-  final file = args['file'] as String?;
-  if (file == null) return 'widget-$widget';
-
-  final fileName = _safeFileNamePart(p.withoutExtension(p.basename(file)));
-  return fileName.isEmpty ? 'widget-$widget' : 'widget-$widget-$fileName';
-}
-
-String _safeFileNamePart(String value) => value
-    .replaceAll(RegExp(r'[\\/\s]+'), '-')
-    .replaceAll(RegExp(r'[^A-Za-z0-9._\-\u0080-\uFFFF]+'), '-')
-    .replaceAll(RegExp(r'-+'), '-')
-    .replaceAll(RegExp(r'^[-_.]+|[-_.]+$'), '');
-
-String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
 final _pubspecNamePattern = RegExp(r'^name:\s*(\S+)', multiLine: true);
 
