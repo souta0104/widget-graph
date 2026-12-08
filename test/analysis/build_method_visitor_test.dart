@@ -15,27 +15,34 @@ void main() {
   late ResolvedUnitResult result;
 
   setUpAll(() async {
-    final collection = createAnalysisContextCollection(includedPaths: [fixturePath]);
+    final collection = createAnalysisContextCollection(
+      includedPaths: [fixturePath],
+    );
     final context = collection.contextFor(fixturePath);
-    final unitResult = await context.currentSession.getResolvedUnit(fixturePath);
+    final unitResult = await context.currentSession.getResolvedUnit(
+      fixturePath,
+    );
     result = unitResult as ResolvedUnitResult;
   });
 
   MethodDeclaration findBuildMethod(String className) {
     final classDecl = result.unit.declarations
         .whereType<ClassDeclaration>()
-        .firstWhere((d) => d.name.lexeme == className);
-    return classDecl.members
-        .whereType<MethodDeclaration>()
-        .firstWhere((m) => m.name.lexeme == 'build');
+        .firstWhere((d) => d.namePart.typeName.lexeme == className);
+    return classDecl.body.members.whereType<MethodDeclaration>().firstWhere(
+      (m) => m.name.lexeme == 'build',
+    );
   }
 
-  test('collects ref.watch/read/listen provider names including family calls', () {
-    final build = findBuildMethod('SampleConsumerWidget');
-    final scan = scanBuildMethod(build);
+  test(
+    'collects ref.watch/read/listen provider names including family calls',
+    () {
+      final build = findBuildMethod('SampleConsumerWidget');
+      final scan = scanBuildMethod(build);
 
-    expect(scan.providerNames, containsAll(['fooProvider', 'barProvider']));
-  });
+      expect(scan.providerNames, containsAll(['fooProvider', 'barProvider']));
+    },
+  );
 
   test('leaf widget with no ref usage has empty provider list', () {
     final build = findBuildMethod('SampleLeafWidget');
@@ -44,19 +51,16 @@ void main() {
     expect(scan.providerNames, isEmpty);
   });
 
-  test(
-    'resolves the base provider identifier for .notifier/.future property '
-    'access and family+.notifier chains, and dedupes repeated reads',
-    () {
-      final build = findBuildMethod('SampleProviderAccessWidget');
-      final scan = scanBuildMethod(build);
+  test('resolves the base provider identifier for .notifier/.future property '
+      'access and family+.notifier chains, and dedupes repeated reads', () {
+    final build = findBuildMethod('SampleProviderAccessWidget');
+    final scan = scanBuildMethod(build);
 
-      expect(scan.providerNames, [
-        'fooProvider',
-        'fooNotifierProvider',
-        'fooFutureProvider',
-        'barFamilyNotifierProvider',
-      ]);
-    },
-  );
+    expect(scan.providerNames, [
+      'fooProvider',
+      'fooNotifierProvider',
+      'fooFutureProvider',
+      'barFamilyNotifierProvider',
+    ]);
+  });
 }

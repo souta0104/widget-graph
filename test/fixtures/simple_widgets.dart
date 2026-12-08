@@ -205,3 +205,17 @@ class SampleProviderAccessWidget extends ConsumerWidget {
     return const SizedBox();
   }
 }
+
+class SampleDotShorthandDefaultsWidget extends StatelessWidget {
+  const SampleDotShorthandDefaultsWidget({this.alignment = .center});
+
+  final MainAxisAlignment alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisAlignment: alignment,
+      children: const [Text('dot shorthand default')],
+    );
+  }
+}

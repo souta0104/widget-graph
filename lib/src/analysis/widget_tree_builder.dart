@@ -1,7 +1,7 @@
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
-import 'package:analyzer/dart/element/element2.dart';
+import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 
 import '../models/widget_node.dart';
@@ -23,7 +23,7 @@ class WidgetTreeBuilder {
   final Map<String, WidgetNode> _cache = {};
   final Set<String> _inProgress = {};
 
-  Future<WidgetNode> build(InterfaceElement2 element) async {
+  Future<WidgetNode> build(InterfaceElement element) async {
     final key = _cacheKey(element);
 
     final cached = _cache[key];
@@ -31,7 +31,7 @@ class WidgetTreeBuilder {
 
     if (_inProgress.contains(key)) {
       return WidgetNode(
-        className: element.name3 ?? '(unknown)',
+        className: element.name ?? '(unknown)',
         filePath: _filePath(element),
         parameters: extractParams(element),
         children: const [],
@@ -62,7 +62,7 @@ class WidgetTreeBuilder {
       }
 
       final node = WidgetNode(
-        className: element.name3 ?? '(unknown)',
+        className: element.name ?? '(unknown)',
         filePath: _filePath(element),
         parameters: parameters,
         children: children,
@@ -86,7 +86,7 @@ class WidgetTreeBuilder {
   Future<WidgetNode> _buildFromCreation(
     InstanceCreationExpression creation,
   ) async {
-    final element = (creation.staticType as InterfaceType).element3;
+    final element = (creation.staticType as InterfaceType).element;
     final directChildren = _directWidgetChildCreations(creation);
     final isProjectElement = _isProjectElement(element);
 
@@ -108,7 +108,7 @@ class WidgetTreeBuilder {
           ),
       ];
       return WidgetNode(
-        className: element.name3 ?? '(unknown)',
+        className: element.name ?? '(unknown)',
         filePath: _filePath(element),
         parameters: extractParams(element),
         children: [...?builtNode?.children, ...passedChildren],
@@ -127,7 +127,7 @@ class WidgetTreeBuilder {
     if (cached != null) return cached;
 
     final node = WidgetNode(
-      className: element.name3 ?? '(unknown)',
+      className: element.name ?? '(unknown)',
       filePath: _filePath(element),
       parameters: extractParams(element),
       children: const [],
@@ -148,8 +148,8 @@ class WidgetTreeBuilder {
     return visitor.found;
   }
 
-  bool _isProjectElement(InterfaceElement2 element) {
-    final uri = element.library2.uri;
+  bool _isProjectElement(InterfaceElement element) {
+    final uri = element.library.uri;
     if (uri.scheme != 'package') {
       // 解析対象の`lib/`外(このパッケージのテストフィクスチャなど)は
       // file:スキームになるため、プロジェクト内として扱う。
@@ -159,21 +159,21 @@ class WidgetTreeBuilder {
         uri.pathSegments.first == projectPackageName;
   }
 
-  String _cacheKey(InterfaceElement2 element) =>
-      '${_filePath(element)}#${element.name3}';
+  String _cacheKey(InterfaceElement element) =>
+      '${_filePath(element)}#${element.name}';
 
-  String _filePath(InterfaceElement2 element) {
-    return element.library2.uri.toString();
+  String _filePath(InterfaceElement element) {
+    return element.library.uri.toString();
   }
 
   Future<ClassDeclaration?> _resolveClassDeclaration(
-    InterfaceElement2 element,
+    InterfaceElement element,
   ) async {
     final session = element.session;
     if (session == null) return null;
 
-    final libResult = await session.getResolvedLibraryByElement2(
-      element.library2,
+    final libResult = await session.getResolvedLibraryByElement(
+      element.library,
     );
     if (libResult is! ResolvedLibraryResult) return null;
 
@@ -182,13 +182,13 @@ class WidgetTreeBuilder {
     return node is ClassDeclaration ? node : null;
   }
 
-  Future<MethodDeclaration?> _findBuildMethod(InterfaceElement2 element) async {
+  Future<MethodDeclaration?> _findBuildMethod(InterfaceElement element) async {
     final classNode = await _resolveClassDeclaration(element);
     if (classNode == null) return null;
 
     MethodDeclaration? createState;
     MethodDeclaration? build;
-    for (final member in classNode.members) {
+    for (final member in classNode.body.members) {
       if (member is MethodDeclaration) {
         if (member.name.lexeme == 'createState') createState = member;
         if (member.name.lexeme == 'build') build = member;
@@ -203,7 +203,7 @@ class WidgetTreeBuilder {
     final stateClassNode = await _resolveClassDeclaration(stateElement);
     if (stateClassNode == null) return null;
 
-    for (final member in stateClassNode.members) {
+    for (final member in stateClassNode.body.members) {
       if (member is MethodDeclaration && member.name.lexeme == 'build') {
         return member;
       }
@@ -211,9 +211,7 @@ class WidgetTreeBuilder {
     return null;
   }
 
-  InterfaceElement2? _resolveCreatedStateElement(
-    MethodDeclaration createState,
-  ) {
+  InterfaceElement? _resolveCreatedStateElement(MethodDeclaration createState) {
     final body = createState.body;
     Expression? returnExpr;
     if (body is ExpressionFunctionBody) {
@@ -228,7 +226,7 @@ class WidgetTreeBuilder {
     }
 
     final type = returnExpr?.staticType;
-    return type is InterfaceType ? type.element3 : null;
+    return type is InterfaceType ? type.element : null;
   }
 }
 
@@ -249,7 +247,7 @@ class _DirectWidgetChildVisitor extends RecursiveAstVisitor<void> {
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
     final staticType = node.staticType;
-    if (staticType is InterfaceType && isWidgetElement(staticType.element3)) {
+    if (staticType is InterfaceType && isWidgetElement(staticType.element)) {
       found.add((creation: node, condition: _condition));
       return;
     }

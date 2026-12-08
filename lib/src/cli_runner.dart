@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/element/element2.dart';
+import 'package:analyzer/dart/element/element.dart';
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
@@ -94,7 +94,9 @@ Future<int> runCli(
 
       for (final root in roots) {
         final context = collection.contextFor(root.filePath);
-        final unitResult = await context.currentSession.getResolvedUnit(root.filePath);
+        final unitResult = await context.currentSession.getResolvedUnit(
+          root.filePath,
+        );
         if (unitResult is! ResolvedUnitResult) {
           stderrWriter('解析に失敗しました: ${root.filePath}');
           continue;
@@ -102,11 +104,12 @@ Future<int> runCli(
 
         final matches = unitResult.unit.declarations
             .whereType<ClassDeclaration>()
-            .where((d) => d.name.lexeme == root.className)
+            .where((d) => d.namePart.typeName.lexeme == root.className)
             .toList();
         if (matches.isEmpty) continue;
 
-        final element = matches.first.declaredFragment!.element as InterfaceElement2;
+        final element =
+            matches.first.declaredFragment!.element as InterfaceElement;
         if (!isWidgetElement(element)) {
           if (isSingleWidgetTarget) {
             stderrWriter('指定されたクラスはWidgetではありません: ${root.className}');

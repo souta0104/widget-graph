@@ -1,6 +1,6 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
-import 'package:analyzer/dart/element/element2.dart';
+import 'package:analyzer/dart/element/element.dart';
 
 class BuildMethodScanResult {
   const BuildMethodScanResult({required this.providerNames});
@@ -26,7 +26,9 @@ class _ProviderVisitor extends RecursiveAstVisitor<void> {
       if (targetType != null &&
           (targetType.getDisplayString() == 'WidgetRef' ||
               targetType.getDisplayString() == 'Ref')) {
-        final providerName = _resolveProviderName(node.argumentList.arguments.first);
+        final providerName = _resolveProviderName(
+          node.argumentList.arguments.first.argumentExpression,
+        );
         if (providerName != null && !providerNames.contains(providerName)) {
           providerNames.add(providerName);
         }
@@ -42,7 +44,7 @@ class _ProviderVisitor extends RecursiveAstVisitor<void> {
       // の形になる)を区別する。前者だけ`identifier`側(実際のprovider名)を
       // 採用し、後者は`prefix`側(provider変数自体)を再帰的に解決する。
       final prefixElement = expression.prefix.element;
-      if (prefixElement is PrefixElement2) {
+      if (prefixElement is PrefixElement) {
         return expression.identifier.name;
       }
       return _resolveProviderName(expression.prefix);

@@ -39,6 +39,9 @@ List<ClassLocation> findClassDeclarations(String filePath) {
   return [
     for (final decl in parseResult.unit.declarations)
       if (decl is ClassDeclaration)
-        ClassLocation(className: decl.name.lexeme, filePath: filePath),
+        ClassLocation(
+          className: decl.namePart.typeName.lexeme,
+          filePath: filePath,
+        ),
   ];
 }

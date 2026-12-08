@@ -15,16 +15,20 @@ void main() {
   late ResolvedUnitResult result;
 
   setUpAll(() async {
-    final collection = createAnalysisContextCollection(includedPaths: [fixturePath]);
+    final collection = createAnalysisContextCollection(
+      includedPaths: [fixturePath],
+    );
     final context = collection.contextFor(fixturePath);
-    final unitResult = await context.currentSession.getResolvedUnit(fixturePath);
+    final unitResult = await context.currentSession.getResolvedUnit(
+      fixturePath,
+    );
     result = unitResult as ResolvedUnitResult;
   });
 
   ClassDeclaration findClass(String name) {
-    return result.unit.declarations
-        .whereType<ClassDeclaration>()
-        .firstWhere((d) => d.name.lexeme == name);
+    return result.unit.declarations.whereType<ClassDeclaration>().firstWhere(
+      (d) => d.namePart.typeName.lexeme == name,
+    );
   }
 
   test('extracts required, optional, and nullable named params', () {

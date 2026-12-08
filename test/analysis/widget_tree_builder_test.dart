@@ -28,7 +28,7 @@ void main() {
   dynamic elementFor(String className) {
     final decl = result.unit.declarations
         .whereType<ClassDeclaration>()
-        .firstWhere((d) => d.name.lexeme == className);
+        .firstWhere((d) => d.namePart.typeName.lexeme == className);
     return decl.declaredFragment!.element;
   }
 
@@ -100,23 +100,20 @@ void main() {
     },
   );
 
-  test(
-    'still expands a project widget\'s own build() when it is a syntax leaf',
-    () async {
-      final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
-      final tree = await builder.build(elementFor('SampleConsumerWidget'));
+  test('still expands a project widget\'s own build() when it is a syntax leaf', () async {
+    final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
+    final tree = await builder.build(elementFor('SampleConsumerWidget'));
 
-      final column = tree.children.single.node;
-      final leaf = column.children
-          .firstWhere((c) => c.node.className == 'SampleLeafWidget')
-          .node;
+    final column = tree.children.single.node;
+    final leaf = column.children
+        .firstWhere((c) => c.node.className == 'SampleLeafWidget')
+        .node;
 
-      // SampleLeafWidget(value: ...) is a syntax leaf here, but it's a
-      // project class, so its own build() (`return Text('$value')`) IS expanded.
-      expect(leaf.children.map((c) => c.node.className), ['Text']);
-      expect(leaf.children.single.node.children, isEmpty);
-    },
-  );
+    // SampleLeafWidget(value: ...) is a syntax leaf here, but it's a
+    // project class, so its own build() (`return Text('$value')`) IS expanded.
+    expect(leaf.children.map((c) => c.node.className), ['Text']);
+    expect(leaf.children.single.node.children, isEmpty);
+  });
 
   test('detects circular references without infinite looping', () async {
     final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
@@ -131,20 +128,17 @@ void main() {
     expect(grandchild.children, isEmpty);
   });
 
-  test(
-    'memoizes a project widget class reached as a syntax leaf from two call sites',
-    () async {
-      final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
-      final tree = await builder.build(elementFor('SampleTwoCallSitesWidget'));
+  test('memoizes a project widget class reached as a syntax leaf from two call sites', () async {
+    final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
+    final tree = await builder.build(elementFor('SampleTwoCallSitesWidget'));
 
-      final column = tree.children.single.node;
-      final leaf1 = column.children[0].node;
-      final leaf2 = column.children[1].node;
+    final column = tree.children.single.node;
+    final leaf1 = column.children[0].node;
+    final leaf2 = column.children[1].node;
 
-      expect(leaf1.className, 'SampleLeafWidget');
-      expect(identical(leaf1, leaf2), isTrue);
-    },
-  );
+    expect(leaf1.className, 'SampleLeafWidget');
+    expect(identical(leaf1, leaf2), isTrue);
+  });
 
   test('finds build() on the State class for a StatefulWidget', () async {
     final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
@@ -155,6 +149,20 @@ void main() {
 
     final childNames = tree.children.map((c) => c.node.className).toList();
     expect(childNames, contains('Text'));
+  });
+
+  test('resolves widgets with dot shorthand parameter defaults', () async {
+    final builder = WidgetTreeBuilder(projectPackageName: 'irrelevant');
+    final tree = await builder.build(
+      elementFor('SampleDotShorthandDefaultsWidget'),
+    );
+
+    expect(tree.className, 'SampleDotShorthandDefaultsWidget');
+    expect(tree.parameters.single.name, 'alignment');
+    expect(tree.parameters.single.typeDisplay, 'MainAxisAlignment');
+    final column = tree.children.single.node;
+    expect(column.className, 'Column');
+    expect(column.children.single.node.className, 'Text');
   });
 
   test(
