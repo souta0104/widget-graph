@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import 'alias_providers.dart' as aliases;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final fooProvider = Provider<int>((ref) => 42);
@@ -217,5 +220,24 @@ class SampleDotShorthandDefaultsWidget extends StatelessWidget {
       mainAxisAlignment: alignment,
       children: const [Text('dot shorthand default')],
     );
+  }
+}
+
+class SampleAliasedProviderWidget extends ConsumerWidget {
+  SampleAliasedProviderWidget();
+
+  final _valueProvider = aliases.externalAlias;
+  final _familyProvider = barProvider;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final localAlias = this._valueProvider;
+    final selected = localAlias.select((value) => value);
+    final familyAlias = _familyProvider(1);
+    ref.watch(selected);
+    ref.read(localAlias);
+    ref.listen(_valueProvider, (previous, next) {});
+    ref.watch(familyAlias);
+    return const SizedBox();
   }
 }

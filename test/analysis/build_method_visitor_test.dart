@@ -36,31 +36,52 @@ void main() {
 
   test(
     'collects ref.watch/read/listen provider names including family calls',
-    () {
+    () async {
       final build = findBuildMethod('SampleConsumerWidget');
-      final scan = scanBuildMethod(build);
+      final scan = await scanBuildMethod(build);
 
       expect(scan.providerNames, containsAll(['fooProvider', 'barProvider']));
     },
   );
 
-  test('leaf widget with no ref usage has empty provider list', () {
+  test(
+    'resolves field and local aliases to imported provider definitions',
+    () async {
+      final scan = await scanBuildMethod(
+        findBuildMethod('SampleAliasedProviderWidget'),
+      );
+      expect(scan.providerNames, ['externalProvider', 'barProvider']);
+      final external = scan.providers.first;
+      expect(
+        external.filePath,
+        p.join(Directory.current.path, 'test/fixtures/alias_providers.dart'),
+      );
+      expect(external.line, 3);
+      expect(external.accessKinds, {'watch', 'read', 'listen'});
+      expect(scan.providers.last.accessKinds, {'watch'});
+    },
+  );
+
+  test('leaf widget with no ref usage has empty provider list', () async {
     final build = findBuildMethod('SampleLeafWidget');
-    final scan = scanBuildMethod(build);
+    final scan = await scanBuildMethod(build);
 
     expect(scan.providerNames, isEmpty);
   });
 
-  test('resolves the base provider identifier for .notifier/.future property '
-      'access and family+.notifier chains, and dedupes repeated reads', () {
-    final build = findBuildMethod('SampleProviderAccessWidget');
-    final scan = scanBuildMethod(build);
+  test(
+    'resolves the base provider identifier for .notifier/.future property '
+    'access and family+.notifier chains, and dedupes repeated reads',
+    () async {
+      final build = findBuildMethod('SampleProviderAccessWidget');
+      final scan = await scanBuildMethod(build);
 
-    expect(scan.providerNames, [
-      'fooProvider',
-      'fooNotifierProvider',
-      'fooFutureProvider',
-      'barFamilyNotifierProvider',
-    ]);
-  });
+      expect(scan.providerNames, [
+        'fooProvider',
+        'fooNotifierProvider',
+        'fooFutureProvider',
+        'barFamilyNotifierProvider',
+      ]);
+    },
+  );
 }

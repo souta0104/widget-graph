@@ -5,6 +5,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 
 import '../models/widget_node.dart';
+import '../models/provider_usage.dart';
 import 'build_method_visitor.dart';
 import 'param_extractor.dart';
 import 'widget_type_checker.dart';
@@ -35,7 +36,7 @@ class WidgetTreeBuilder {
         filePath: _filePath(element),
         parameters: extractParams(element),
         children: const [],
-        providerNames: const [],
+        providers: const [],
         isCircular: true,
       );
     }
@@ -47,16 +48,21 @@ class WidgetTreeBuilder {
       final buildMethod = await _findBuildMethod(element);
 
       var children = const <WidgetChildEdge>[];
-      var providerNames = const <String>[];
+      var providers = const <ProviderUsage>[];
 
       if (buildMethod != null) {
-        providerNames = scanBuildMethod(buildMethod).providerNames;
+        providers = (await scanBuildMethod(buildMethod)).providers;
         final directRoots = _directWidgetChildCreations(buildMethod.body);
         children = [
           for (final child in directRoots)
             WidgetChildEdge(
               node: await _buildFromCreation(child.creation),
               condition: child.condition,
+              instantiatedFrom: child.creation
+                  .thisOrAncestorOfType<CompilationUnit>()
+                  ?.declaredFragment
+                  ?.source
+                  .fullName,
             ),
         ];
       }
@@ -66,7 +72,7 @@ class WidgetTreeBuilder {
         filePath: _filePath(element),
         parameters: parameters,
         children: children,
-        providerNames: providerNames,
+        providers: providers,
       );
 
       _cache[key] = node;
@@ -105,6 +111,11 @@ class WidgetTreeBuilder {
           WidgetChildEdge(
             node: await _buildFromCreation(child.creation),
             condition: child.condition,
+            instantiatedFrom: child.creation
+                .thisOrAncestorOfType<CompilationUnit>()
+                ?.declaredFragment
+                ?.source
+                .fullName,
           ),
       ];
       return WidgetNode(
@@ -112,7 +123,7 @@ class WidgetTreeBuilder {
         filePath: _filePath(element),
         parameters: extractParams(element),
         children: [...?builtNode?.children, ...passedChildren],
-        providerNames: builtNode?.providerNames ?? const [],
+        providers: builtNode?.providers ?? const [],
         isCircular: builtNode?.isCircular ?? false,
       );
     }
@@ -131,7 +142,7 @@ class WidgetTreeBuilder {
       filePath: _filePath(element),
       parameters: extractParams(element),
       children: const [],
-      providerNames: const [],
+      providers: const [],
     );
     _cache[key] = node;
     return node;
@@ -163,7 +174,7 @@ class WidgetTreeBuilder {
       '${_filePath(element)}#${element.name}';
 
   String _filePath(InterfaceElement element) {
-    return element.library.uri.toString();
+    return element.firstFragment.libraryFragment.source.fullName;
   }
 
   Future<ClassDeclaration?> _resolveClassDeclaration(

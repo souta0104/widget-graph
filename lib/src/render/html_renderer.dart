@@ -3,17 +3,22 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 
 import '../models/widget_node.dart';
+import 'github_source.dart';
 
 String renderHtml(
   List<WidgetNode> roots, {
   String? projectRoot,
+  GitHubSource? githubSource,
   String projectPackageName = 'widget_graph',
 }) {
   // typeDisplayなどに `</script>` が含まれていてもscriptタグを閉じてしまわ
   // ないようエスケープする。
   final data = jsonEncode(
     roots
-        .map((node) => _nodeToJson(node, projectRoot, projectPackageName))
+        .map(
+          (node) =>
+              _nodeToJson(node, projectRoot, projectPackageName, githubSource),
+        )
         .toList(),
   ).replaceAll('</', r'<\/');
 
@@ -61,6 +66,10 @@ String renderHtml(
   .type-name { color: #0550ae; } .type-primitive { color: #8250df; } .type-function { color: #cf222e; }
   .type-punctuation { color: var(--muted); } .type-nullable { color: #bf8700; }
   .provider-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; }
+  .provider-list a { color: inherit; text-decoration: underline; }
+  .provider-access { border: 1px solid currentColor; border-radius: 4px; padding: 1px 4px; font-size: 11px; cursor: help; }
+  .provider-access.watch { color: #0969da; }
+  .provider-access.read { color: #8250df; }
   .provider-list li { border: 1px solid var(--line); border-radius: 12px; padding: 3px 9px; color: var(--accent); font-family: ui-monospace, monospace; }
   .circular { color: #cf222e; }
   @media (prefers-color-scheme: dark) { .type-name { color: #79c0ff; } .type-primitive { color: #d2a8ff; } .type-function { color: #ff7b72; } .type-nullable { color: #e3b341; } .condition { color: #d2a8ff; } }
@@ -99,7 +108,7 @@ function renderType(target, type) {
 }
 
 function providersIn(node, providers) {
-  for (const provider of node.providerNames) providers.add(provider);
+  for (const provider of node.providers) providers.set(provider.permalink || provider.filePath + '#' + provider.name, provider);
   for (const edge of node.children) providersIn(edge.node, providers);
 }
 
@@ -152,13 +161,22 @@ function showDetails(node, referencedFromFile) {
     detailPane.appendChild(list);
   } else appendText(detailPane, 'p', '引数はありません', 'empty');
 
-  const providers = new Set();
+  const providers = new Map();
   providersIn(node, providers);
   appendText(detailPane, 'h3', '配下のProvider');
   if (providers.size) {
     const list = document.createElement('ul');
     list.className = 'provider-list';
-    for (const provider of [...providers].sort()) appendText(list, 'li', provider);
+    for (const provider of [...providers.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+      const item = document.createElement('li');
+      if (provider.permalink) {
+        const link = appendText(item, 'a', provider.name);
+        link.href = provider.permalink;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+      } else appendText(item, 'span', provider.name);
+      list.appendChild(item);
+    }
     detailPane.appendChild(list);
   } else appendText(detailPane, 'p', 'Providerはありません', 'empty');
 }
@@ -193,11 +211,19 @@ function renderNode(edge, depth, referencedFromFile) {
     showDetails(node, referencedFromFile);
   });
   row.append(toggle, select);
+  for (const [kind, label] of [['watch', 'W'], ['read', 'R']]) {
+    const names = node.providers.filter(p => p.accessKinds.includes(kind)).map(p => p.name);
+    if (!names.length) continue;
+    const badge = appendText(row, 'span', label, 'provider-access ' + kind);
+    badge.title = kind + ':\\n' + names.join('\\n');
+    badge.setAttribute('aria-label', kind + ': ' + names.join(', '));
+    badge.tabIndex = 0;
+  }
   if (edge.condition) appendText(row, 'span', '[if: ' + edge.condition + ']', 'condition');
   wrapper.appendChild(row);
   if (hasChildren) {
     children.hidden = depth !== 0;
-    for (const child of node.children) children.appendChild(renderNode(child, depth + 1, node.rootRelativePath));
+    for (const child of node.children) children.appendChild(renderNode(child, depth + 1, child.instantiatedFrom));
     wrapper.appendChild(children);
   }
   rows.push({toggle, children});
@@ -221,6 +247,7 @@ Map<String, dynamic> _nodeToJson(
   WidgetNode node,
   String? projectRoot,
   String projectPackageName,
+  GitHubSource? githubSource,
 ) {
   return {
     'className': node.className,
@@ -239,12 +266,36 @@ Map<String, dynamic> _nodeToJson(
           'isRequired': p.isRequired,
         },
     ],
-    'providerNames': node.providerNames,
+    'providers': [
+      for (final provider in node.providers)
+        {
+          'name': provider.name,
+          'filePath': provider.filePath,
+          'line': provider.line,
+          'accessKinds': provider.accessKinds.toList(),
+          'permalink': githubSource?.permalink(
+            provider.filePath,
+            provider.line,
+          ),
+        },
+    ],
     'children': [
       for (final edge in node.children)
         {
           'condition': edge.condition,
-          'node': _nodeToJson(edge.node, projectRoot, projectPackageName),
+          'instantiatedFrom': edge.instantiatedFrom == null
+              ? null
+              : _rootRelativePath(
+                  edge.instantiatedFrom!,
+                  projectRoot,
+                  projectPackageName,
+                ),
+          'node': _nodeToJson(
+            edge.node,
+            projectRoot,
+            projectPackageName,
+            githubSource,
+          ),
         },
     ],
   };
@@ -255,6 +306,11 @@ String _rootRelativePath(
   String? projectRoot,
   String projectPackageName,
 ) {
+  if (projectRoot != null &&
+      p.isAbsolute(filePath) &&
+      p.isWithin(projectRoot, filePath)) {
+    return p.relative(filePath, from: projectRoot);
+  }
   final uri = Uri.tryParse(filePath);
   if (uri != null && uri.scheme == 'package') {
     final segments = uri.pathSegments;

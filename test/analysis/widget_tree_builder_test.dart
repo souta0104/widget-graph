@@ -64,6 +64,8 @@ void main() {
           .firstWhere((c) => c.node.className == 'SampleLeafWidget')
           .node;
       expect(leaf.parameters.single.name, 'value');
+      expect(column.children.first.instantiatedFrom, fixturePath);
+      expect(leaf.filePath, fixturePath);
     },
   );
 

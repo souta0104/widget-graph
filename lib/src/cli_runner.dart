@@ -12,6 +12,7 @@ import 'analysis/widget_tree_builder.dart';
 import 'analysis/widget_type_checker.dart';
 import 'models/widget_node.dart';
 import 'render/html_renderer.dart';
+import 'render/github_source.dart';
 import 'render/text_renderer.dart';
 
 Future<int> runCli(
@@ -141,6 +142,7 @@ Future<int> runCli(
             renderHtml(
               trees,
               projectRoot: projectRoot,
+              githubSource: GitHubSource.discover(projectRoot),
               projectPackageName: projectPackageName,
             ),
           );

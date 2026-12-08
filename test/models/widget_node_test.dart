@@ -1,3 +1,4 @@
+import 'package:widget_graph/src/models/provider_usage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:widget_graph/src/models/param_info.dart';
 import 'package:widget_graph/src/models/widget_node.dart';
@@ -23,7 +24,7 @@ void main() {
         ParamInfo(name: 'value', typeDisplay: 'int', isRequired: true),
       ],
       children: [],
-      providerNames: [],
+      providers: [],
     );
 
     const root = WidgetNode(
@@ -33,7 +34,7 @@ void main() {
         ParamInfo(name: 'title', typeDisplay: 'String', isRequired: true),
       ],
       children: [WidgetChildEdge(node: child)],
-      providerNames: ['fooProvider'],
+      providers: [ProviderUsage(name: 'fooProvider')],
     );
 
     expect(root.className, 'MyWidget');
@@ -49,7 +50,7 @@ void main() {
       filePath: 'lib/views/widgets/my_widget.dart',
       parameters: [],
       children: [],
-      providerNames: [],
+      providers: [],
       isCircular: true,
     );
 

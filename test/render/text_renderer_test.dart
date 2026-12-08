@@ -1,3 +1,4 @@
+import 'package:widget_graph/src/models/provider_usage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:widget_graph/src/models/param_info.dart';
 import 'package:widget_graph/src/models/widget_node.dart';
@@ -12,7 +13,7 @@ void main() {
         ParamInfo(name: 'value', typeDisplay: 'int', isRequired: true),
       ],
       children: [],
-      providerNames: [],
+      providers: [],
     );
 
     final output = renderText(node);
@@ -30,7 +31,7 @@ void main() {
         ParamInfo(name: 'rank', typeDisplay: 'int?', isRequired: false),
       ],
       children: [],
-      providerNames: [],
+      providers: [],
     );
 
     final output = renderText(node);
@@ -50,14 +51,14 @@ void main() {
         ParamInfo(name: 'data', typeDisplay: 'String', isRequired: true),
       ],
       children: [],
-      providerNames: [],
+      providers: [],
     );
     const root = WidgetNode(
       className: 'MyWidget',
       filePath: 'lib/my_widget.dart',
       parameters: [],
       children: [WidgetChildEdge(node: leaf)],
-      providerNames: ['fooProvider'],
+      providers: [ProviderUsage(name: 'fooProvider')],
     );
 
     final output = renderText(root);
@@ -76,7 +77,7 @@ void main() {
       filePath: 'lib/my_widget.dart',
       parameters: [],
       children: [],
-      providerNames: [],
+      providers: [],
       isCircular: true,
     );
     const root = WidgetNode(
@@ -84,7 +85,7 @@ void main() {
       filePath: 'lib/my_widget.dart',
       parameters: [],
       children: [WidgetChildEdge(node: circular)],
-      providerNames: [],
+      providers: [],
     );
 
     final output = renderText(root);
@@ -96,52 +97,49 @@ void main() {
     );
   });
 
-  test(
-    'propagates the continuation bar through a non-last sibling with its own children',
-    () {
-      const grandchild = WidgetNode(
-        className: 'C',
-        filePath: 'lib/c.dart',
-        parameters: [],
-        children: [],
-        providerNames: [],
-      );
-      const nodeA = WidgetNode(
-        className: 'A',
-        filePath: 'lib/a.dart',
-        parameters: [],
-        children: [],
-        providerNames: [],
-      );
-      const nodeB = WidgetNode(
-        className: 'B',
-        filePath: 'lib/b.dart',
-        parameters: [],
-        children: [WidgetChildEdge(node: grandchild)],
-        providerNames: ['q1'],
-      );
-      const root = WidgetNode(
-        className: 'R',
-        filePath: 'lib/r.dart',
-        parameters: [],
-        children: [
-          WidgetChildEdge(node: nodeA),
-          WidgetChildEdge(node: nodeB),
-        ],
-        providerNames: ['p1'],
-      );
+  test('propagates the continuation bar through a non-last sibling with its own children', () {
+    const grandchild = WidgetNode(
+      className: 'C',
+      filePath: 'lib/c.dart',
+      parameters: [],
+      children: [],
+      providers: [],
+    );
+    const nodeA = WidgetNode(
+      className: 'A',
+      filePath: 'lib/a.dart',
+      parameters: [],
+      children: [],
+      providers: [],
+    );
+    const nodeB = WidgetNode(
+      className: 'B',
+      filePath: 'lib/b.dart',
+      parameters: [],
+      children: [WidgetChildEdge(node: grandchild)],
+      providers: [ProviderUsage(name: 'q1')],
+    );
+    const root = WidgetNode(
+      className: 'R',
+      filePath: 'lib/r.dart',
+      parameters: [],
+      children: [
+        WidgetChildEdge(node: nodeA),
+        WidgetChildEdge(node: nodeB),
+      ],
+      providers: [ProviderUsage(name: 'p1')],
+    );
 
-      final output = renderText(root);
+    final output = renderText(root);
 
-      expect(
-        output,
-        'R()\n'
-        '├─ A()\n'
-        '├─ B()\n'
-        '│  ├─ C()\n'
-        '│  └─ [providers: q1]\n'
-        '└─ [providers: p1]',
-      );
-    },
-  );
+    expect(
+      output,
+      'R()\n'
+      '├─ A()\n'
+      '├─ B()\n'
+      '│  ├─ C()\n'
+      '│  └─ [providers: q1]\n'
+      '└─ [providers: p1]',
+    );
+  });
 }

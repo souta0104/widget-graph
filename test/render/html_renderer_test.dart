@@ -1,9 +1,60 @@
+import 'dart:io';
+import 'dart:convert';
+
+import 'package:widget_graph/src/render/github_source.dart';
+import 'package:widget_graph/src/models/provider_usage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:widget_graph/src/models/param_info.dart';
 import 'package:widget_graph/src/models/widget_node.dart';
 import 'package:widget_graph/src/render/html_renderer.dart';
 
 void main() {
+  test(
+    'embeds access kinds, definition permalinks and actual call-site paths',
+    () {
+      final source = GitHubSource.discover(Directory.current.path)!;
+      final html = renderHtml([
+        WidgetNode(
+          className: 'Root',
+          filePath: 'lib/root.dart',
+          parameters: [],
+          providers: [
+            ProviderUsage(
+              name: 'fooProvider',
+              filePath: '${Directory.current.path}/bin/widget_graph.dart',
+              line: 1,
+              accessKinds: {'watch', 'read'},
+            ),
+          ],
+          children: const [
+            WidgetChildEdge(
+              node: WidgetNode(
+                className: 'Child',
+                filePath: 'lib/child.dart',
+                parameters: [],
+                children: [],
+                providers: [],
+              ),
+              instantiatedFrom: 'lib/caller.dart',
+            ),
+          ],
+        ),
+      ], githubSource: source);
+      final data = jsonDecode(
+        html.split('const roots = ')[1].split(';\nconst treePane')[0],
+      ) as List;
+      final root = data.single;
+      expect(root['providers'][0]['accessKinds'], ['watch', 'read']);
+      expect(
+        root['providers'][0]['permalink'],
+        endsWith('/bin/widget_graph.dart#L1'),
+      );
+      expect(root['children'][0]['instantiatedFrom'], 'lib/caller.dart');
+      expect(html, contains('badge.title'));
+      expect(html, contains("link.target = '_blank'"));
+    },
+  );
+
   test('embeds class name, params, and provider names in the output', () {
     const node = WidgetNode(
       className: 'SampleLeafWidget',
@@ -12,7 +63,7 @@ void main() {
         ParamInfo(name: 'value', typeDisplay: 'int', isRequired: true),
       ],
       children: [],
-      providerNames: ['fooProvider'],
+      providers: [ProviderUsage(name: 'fooProvider')],
     );
 
     final html = renderHtml([node]);
@@ -29,14 +80,14 @@ void main() {
       filePath: 'lib/a.dart',
       parameters: [],
       children: [],
-      providerNames: [],
+      providers: [],
     );
     const nodeB = WidgetNode(
       className: 'WidgetB',
       filePath: 'lib/b.dart',
       parameters: [],
       children: [],
-      providerNames: [],
+      providers: [],
     );
 
     final html = renderHtml([nodeA, nodeB]);
@@ -53,19 +104,19 @@ void main() {
         filePath: 'package:flutter/widgets.dart',
         parameters: [],
         children: [],
-        providerNames: [],
+        providers: [],
       );
       const root = WidgetNode(
         className: 'Root',
         filePath: 'lib/root.dart',
         parameters: [],
         children: [WidgetChildEdge(node: child, condition: 'isLoggedIn')],
-        providerNames: [],
+        providers: [],
       );
 
       final html = renderHtml([root]);
 
-      expect(html, contains('"condition":"isLoggedIn","node":'));
+      expect(html, contains('"condition":"isLoggedIn"'));
       expect(html, contains('expand-all'));
       expect(html, contains('collapse-all'));
       expect(html, contains('function providersIn'));
@@ -83,7 +134,7 @@ void main() {
         ParamInfo(name: 'value', typeDisplay: 'int', isRequired: true),
       ],
       children: [],
-      providerNames: [],
+      providers: [],
     );
 
     final html = renderHtml([node]);
@@ -97,7 +148,7 @@ void main() {
       filePath: 'lib/sample_leaf_widget.dart',
       parameters: [],
       children: [],
-      providerNames: [],
+      providers: [],
     );
 
     final html = renderHtml([node]);
@@ -118,7 +169,7 @@ void main() {
         ),
       ],
       children: [],
-      providerNames: [],
+      providers: [],
     );
 
     final html = renderHtml([node]);
