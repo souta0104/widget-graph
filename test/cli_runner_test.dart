@@ -37,6 +37,9 @@ void main() {
   test('rejects conflicting scope options and extra targets', () async {
     for (final args in [
       ['--all', 'Foo'],
+      ['--pr', '1', '--all'],
+      ['--pr', '1', 'Foo'],
+      ['--pr', 'not-a-number'],
       ['--all', '--widget', 'Foo'],
       ['Foo', 'Bar'],
       ['Foo', '--widget', 'Bar'],

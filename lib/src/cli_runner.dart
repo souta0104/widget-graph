@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/results.dart';
@@ -8,9 +9,12 @@ import 'package:path/path.dart' as p;
 
 import 'analysis/analysis_context.dart';
 import 'analysis/entry_point_resolver.dart';
+import 'analysis/source_file_scanner.dart';
 import 'analysis/widget_tree_builder.dart';
+import 'analysis/widget_references.dart';
 import 'analysis/widget_type_checker.dart';
 import 'models/widget_node.dart';
+import 'models/provider_usage.dart';
 import 'render/html_renderer.dart';
 import 'render/github_source.dart';
 import 'render/text_renderer.dart';
@@ -24,6 +28,7 @@ Future<int> runCli(
     ..addFlag('help', abbr: 'h', negatable: false)
     ..addFlag('all', negatable: false)
     ..addOption('widget')
+    ..addOption('pr')
     ..addOption('html');
 
   final ArgResults args;
@@ -41,8 +46,18 @@ Future<int> runCli(
 
   final all = args.flag('all');
   final className = args.option('widget');
-  final htmlPath = args.option('html');
-  if (all ? args.rest.isNotEmpty : args.rest.length != 1) {
+  final pr = args.option('pr');
+  if (pr != null &&
+      (!RegExp(r'^[1-9][0-9]*$').hasMatch(pr) ||
+          all ||
+          className != null ||
+          args.rest.isNotEmpty)) {
+    stderrWriter('--pr にはPR番号を1つ指定してください。--all、--widget、パス指定とは併用できません');
+    return 64;
+  }
+  final htmlPath =
+      args.option('html') ?? (pr == null ? null : 'widget-graph-pr-$pr.html');
+  if (pr == null && (all ? args.rest.isNotEmpty : args.rest.length != 1)) {
     stderrWriter('対象を1つ指定するか、--all を指定してください。使い方は --help で確認できます');
     return 64;
   }
@@ -53,7 +68,23 @@ Future<int> runCli(
 
   final projectRoot = Directory.current.path;
   final libRoot = p.join(projectRoot, 'lib');
-  final target = all ? null : args.rest.single;
+  final changedFiles = <String>{};
+  if (pr != null) {
+    try {
+      changedFiles.addAll(await _changedPrFiles(pr));
+    } on ProcessException catch (e) {
+      stderrWriter('PRの変更ファイルを取得できません: ${e.message}');
+      return 1;
+    } on StateError catch (e) {
+      stderrWriter(e.message.toString());
+      return 1;
+    }
+    if (changedFiles.isEmpty) {
+      stderrWriter('PRに解析できる lib/ のDartファイルがありません');
+      return 1;
+    }
+  }
+  final target = all || pr != null ? null : args.rest.single;
   final targetPath = target != null && _isPath(target)
       ? p.normalize(p.join(projectRoot, target))
       : null;
@@ -89,11 +120,25 @@ Future<int> runCli(
     return 1;
   }
 
+  final providerFiles = htmlPath == null
+      ? const <String>[]
+      : pr != null
+      ? changedFiles.toList()
+      : all || pathType == FileSystemEntityType.directory
+      ? listDartFiles(targetPath ?? libRoot)
+      : isDartFile && className == null
+      ? [targetPath]
+      : const <String>[];
   final isSingleWidgetTarget =
       className != null || (target != null && targetPath == null);
   final EntryPointResolution resolution;
   try {
-    if (all) {
+    if (pr != null) {
+      resolution = ResolvedRoots([
+        for (final file in changedFiles)
+          ...(resolveFile(file) as ResolvedRoots).roots,
+      ]);
+    } else if (all) {
       resolution = resolveAll(libRoot);
     } else if (targetPath == null) {
       resolution = resolveWidget(libRoot, target!);
@@ -121,16 +166,20 @@ Future<int> runCli(
       }
       return 1;
     case ResolvedRoots(:final roots):
-      if (roots.isEmpty) {
+      if (roots.isEmpty && providerFiles.isEmpty) {
         stderrWriter('対象範囲にpublicなWidgetクラスが見つかりませんでした');
         return 1;
       }
 
       final collection = createAnalysisContextCollection(
-        includedPaths: roots.map((r) => r.filePath).toSet().toList(),
+        includedPaths: {
+          ...roots.map((r) => r.filePath),
+          ...providerFiles,
+        }.toList(),
       );
       final builder = WidgetTreeBuilder(projectPackageName: projectPackageName);
       final trees = <WidgetNode>[];
+      final references = <WidgetNode, List<WidgetReference>>{};
 
       for (final root in roots) {
         final context = collection.contextFor(root.filePath);
@@ -158,10 +207,37 @@ Future<int> runCli(
           continue;
         }
 
-        trees.add(await builder.build(element));
+        final tree = await builder.build(element);
+        trees.add(tree);
+        if (htmlPath != null && isSingleWidgetTarget) {
+          references[tree] = await findWidgetReferences(
+            element,
+            libRoot,
+            context,
+          );
+        }
       }
 
-      if (trees.isEmpty) {
+      final providerSeeds = <ProviderUsage>[];
+      final scannedLibraries = <String>{};
+      for (final file in providerFiles) {
+        final session = collection.contextFor(file).currentSession;
+        final unit = await session.getResolvedUnit(file);
+        if (unit is! ResolvedUnitResult ||
+            !scannedLibraries.add(unit.libraryElement.uri.toString())) {
+          continue;
+        }
+        final library = await session.getResolvedLibraryByElement(
+          unit.libraryElement,
+        );
+        if (library is! ResolvedLibraryResult) continue;
+        for (final part in library.units) {
+          providerSeeds.addAll(
+            await builder.providerScanner.declaredIn(part.unit),
+          );
+        }
+      }
+      if (trees.isEmpty && providerSeeds.isEmpty) {
         stderrWriter('対象範囲にpublicなWidgetクラスが見つかりませんでした');
         return 1;
       }
@@ -169,6 +245,21 @@ Future<int> runCli(
       if (htmlPath == null) {
         stdoutWriter(trees.map(renderText).join('\n\n'));
       } else {
+        final graph = <ProviderUsage, List<ProviderUsage>>{};
+        final seen = <String>{};
+        final pending = [
+          ...providerSeeds,
+          for (final tree in trees) ..._widgetProviders(tree),
+        ];
+        for (var i = 0; i < pending.length; i++) {
+          final provider = pending[i];
+          if (!seen.add(provider.key)) continue;
+          final references = await builder.providerScanner.dependencies(
+            provider,
+          );
+          graph[provider] = references;
+          pending.addAll(references);
+        }
         final file = File(htmlPath);
         final absoluteExportPath = file.absolute.path;
         try {
@@ -179,6 +270,15 @@ Future<int> runCli(
               projectRoot: projectRoot,
               githubSource: GitHubSource.discover(projectRoot),
               projectPackageName: projectPackageName,
+              providerGraph: graph,
+              declaredProviderKeys: providerSeeds
+                  .map((provider) => provider.key)
+                  .toSet(),
+              pullRequest: pr,
+              references: references,
+              changedFiles: changedFiles
+                  .map((file) => p.relative(file, from: projectRoot))
+                  .toSet(),
             ),
           );
           stdoutWriter('HTMLを書き出しました: $absoluteExportPath');
@@ -192,10 +292,49 @@ Future<int> runCli(
   }
 }
 
+Iterable<ProviderUsage> _widgetProviders(WidgetNode node) sync* {
+  yield* node.providers;
+  for (final edge in node.children) {
+    yield* _widgetProviders(edge.node);
+  }
+}
+
+Future<Set<String>> _changedPrFiles(String pr) async {
+  final request = await Process.run('gh', [
+    'pr',
+    'view',
+    pr,
+    '--json',
+    'headRefOid,files',
+  ]);
+  if (request.exitCode != 0) {
+    throw StateError('PR #$pr を取得できません: ${request.stderr}');
+  }
+  final data = jsonDecode(request.stdout as String) as Map<String, dynamic>;
+  final head = await Process.run('git', ['rev-parse', 'HEAD']);
+  if (head.exitCode != 0 ||
+      (head.stdout as String).trim() != data['headRefOid']) {
+    throw StateError('PR #$pr の先頭コミットをチェックアウトして実行してください（gh pr checkout $pr）');
+  }
+  final status = await Process.run('git', ['diff', '--quiet', 'HEAD']);
+  if (status.exitCode != 0) {
+    throw StateError('PRのコミットを解析するため、追跡済みファイルの作業中の変更を保存してから実行してください');
+  }
+  final lib = p.absolute('lib');
+  return {
+    for (final file in data['files'] as List)
+      if (p.isWithin(lib, p.normalize(p.absolute(file['path'] as String))) &&
+          (file['path'] as String).endsWith('.dart') &&
+          File(file['path'] as String).existsSync())
+        p.normalize(p.absolute(file['path'] as String)),
+  };
+}
+
 const _help = '''
-Widget の子 Widget と Provider を調べる。
+Widget と Provider の依存先・利用元を調べる。
 
 使い方:
+  widget_graph --pr <PR番号> [--html <ファイル>]
   widget_graph <Widget名 | Dartファイル | ディレクトリ> [--html <ファイル>]
   widget_graph <Dartファイル> --widget <Widget名> [--html <ファイル>]
   widget_graph --all [--html <ファイル>]
@@ -207,6 +346,8 @@ Widget の子 Widget と Provider を調べる。
   widget_graph lib/checkout/ --html checkout.html
 
 解析対象のプロジェクトルートで実行する。
+--pr は GitHub CLI を使用し、チェックアウトしたPRの変更Dartファイルを起点とする。
+--html を省略すると widget-graph-pr-<PR番号>.html に出力する。
 パスは .、..、/ を含む指定、または .dart で終わるファイル名で指定する。
 ''';
 

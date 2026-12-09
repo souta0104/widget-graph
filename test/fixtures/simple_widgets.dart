@@ -241,3 +241,14 @@ class SampleAliasedProviderWidget extends ConsumerWidget {
     return const SizedBox();
   }
 }
+
+final derivedProvider = Provider<int>((ref) => ref.watch(fooProvider) + 1);
+
+class SampleDerivedProviderWidget extends ConsumerWidget {
+  const SampleDerivedProviderWidget({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Text(ref.watch(derivedProvider).toString());
+  }
+}

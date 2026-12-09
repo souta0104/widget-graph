@@ -50,7 +50,8 @@ void main() {
         endsWith('/bin/widget_graph.dart#L1'),
       );
       expect(root['children'][0]['instantiatedFrom'], 'lib/caller.dart');
-      expect(html, contains('badge.title'));
+      expect(html, contains('id="provider-tooltip"'));
+      expect(html, contains("badge.addEventListener('pointerenter'"));
       expect(html, contains("link.target = '_blank'"));
     },
   );
@@ -72,6 +73,26 @@ void main() {
     expect(html, contains('SampleLeafWidget'));
     expect(html, contains('value'));
     expect(html, contains('fooProvider'));
+  });
+
+  test('identifies PR scope and the Providers seeded from analyzed files', () {
+    const provider = ProviderUsage(
+      name: 'fooProvider',
+      filePath: 'lib/foo.dart',
+    );
+    final html = renderHtml(
+      [],
+      pullRequest: '42',
+      changedFiles: {'lib/foo.dart'},
+      declaredProviderKeys: {provider.key},
+      providerGraph: {provider: []},
+    );
+
+    expect(html, contains('"pullRequest":"42"'));
+    expect(html, contains('"declaredKeys":["lib/foo.dart#fooProvider"]'));
+    expect(html, contains('const changedFiles = new Set(["lib/foo.dart"]);'));
+    expect(html, contains('依存関係図（Mermaid）'));
+    expect(html, contains('Mermaidソースをコピー'));
   });
 
   test('renders multiple roots', () {
@@ -119,6 +140,8 @@ void main() {
       expect(html, contains('"condition":"isLoggedIn"'));
       expect(html, contains('expand-all'));
       expect(html, contains('collapse-all'));
+      expect(html, contains('type="search"'));
+      expect(html, contains('Widget名または使用するProvider名'));
       expect(html, contains('function providersIn'));
       expect(html, contains('function renderType'));
       expect(html, contains('type-primitive'));
@@ -142,7 +165,7 @@ void main() {
     expect(html, isNot(contains('.innerHTML')));
   });
 
-  test('renders required/optional as readable text, not "?required=false"', () {
+  test('uses Japanese labels for constructor arguments and Provider scope', () {
     const node = WidgetNode(
       className: 'SampleLeafWidget',
       filePath: 'lib/sample_leaf_widget.dart',
@@ -154,7 +177,11 @@ void main() {
     final html = renderHtml([node]);
 
     expect(html, isNot(contains('?required=false')));
-    expect(html, contains('optional'));
+    expect(html, contains('コンストラクタの引数'));
+    expect(html, contains('必須'));
+    expect(html, contains('任意'));
+    expect(html, contains('このWidgetが使うProvider'));
+    expect(html, contains('子孫Widgetが使うProvider'));
   });
 
   test('escapes </script> sequences inside embedded JSON data', () {

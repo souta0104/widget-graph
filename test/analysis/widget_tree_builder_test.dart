@@ -64,6 +64,11 @@ void main() {
           .firstWhere((c) => c.node.className == 'SampleLeafWidget')
           .node;
       expect(leaf.parameters.single.name, 'value');
+      expect(tree.children.single.isConstructorArgument, isFalse);
+      expect(
+        column.children.every((edge) => edge.isConstructorArgument),
+        isTrue,
+      );
       expect(column.children.first.instantiatedFrom, fixturePath);
       expect(leaf.filePath, fixturePath);
     },
