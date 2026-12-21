@@ -11,6 +11,7 @@ String renderHtml(
   List<WidgetNode> roots, {
   String? projectRoot,
   GitHubSource? githubSource,
+  WidgetSourceLinks? widgetSourceLinks,
   String projectPackageName = 'widget_graph',
   Map<ProviderUsage, List<ProviderUsage>> providerGraph = const {},
   Set<String> changedFiles = const {},
@@ -23,8 +24,13 @@ String renderHtml(
   final data = jsonEncode(
     roots
         .map(
-          (node) =>
-              _nodeToJson(node, projectRoot, projectPackageName, githubSource),
+          (node) => _nodeToJson(
+            node,
+            projectRoot,
+            projectPackageName,
+            githubSource,
+            widgetSourceLinks,
+          ),
         )
         .toList(),
   ).replaceAll('</', r'<\/');
@@ -113,6 +119,9 @@ String renderHtml(
   .select-node { border: 0; border-radius: 4px; padding: 4px 7px; background: transparent; cursor: pointer; text-align: left; font-family: ui-monospace, monospace; font-size: 13px; }
   .select-node:hover, .select-node[aria-current="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
   .select-node.search-match { color: var(--accent); font-weight: 700; }
+  .branch-code { margin: 8px 0 12px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; overflow: auto; white-space: pre; }
+  .branch-preview { background: transparent; border: 0; padding: 0; cursor: help; white-space: nowrap; max-width: 18em; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  #provider-tooltip.code-preview { max-width: min(46rem, calc(100vw - 16px)); white-space: pre-wrap; font-family: ui-monospace, monospace; }
   .condition { color: #8250df; font-size: 12px; margin-left: 4px; }
   .tree-children { margin-left: 14px; padding-left: 12px; border-left: 1px solid var(--line); }
   .tree-children > .tree-node { position: relative; }
@@ -227,9 +236,15 @@ function renderType(target, type) {
   }
 }
 
-function providersIn(node, providers) {
-  for (const provider of node.providers) providers.set(provider.permalink || provider.filePath + '#' + provider.name, provider);
-  for (const edge of node.children) providersIn(edge.node, providers);
+function providersIn(node, collected) {
+  for (const provider of node.providers) {
+    const previous = collected.get(provider.key);
+    collected.set(provider.key, {
+      ...provider,
+      accessKinds: [...new Set([...(previous?.accessKinds ?? []), ...provider.accessKinds])],
+    });
+  }
+  for (const edge of node.children) providersIn(edge.node, collected);
 }
 
 function detailGroup(title) {
@@ -238,9 +253,9 @@ function detailGroup(title) {
   return group;
 }
 
-function showProviders(group, providers, showAccess) {
+function showProviders(group, usages) {
   const list = appendText(group, 'ul', '', 'provider-list');
-  for (const provider of [...providers].sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const provider of [...usages].sort((a, b) => a.name.localeCompare(b.name))) {
     const item = appendText(list, 'li', '');
     if (provider.permalink) {
       const link = appendText(item, 'a', provider.name);
@@ -258,9 +273,7 @@ function showProviders(group, providers, showAccess) {
       search.dispatchEvent(new Event('input'));
       search.focus();
     });
-    if (showAccess) {
-      for (const kind of provider.accessKinds) appendText(item, 'span', kind, 'provider-access ' + kind);
-    }
+    for (const kind of provider.accessKinds) appendText(item, 'span', kind, 'provider-access ' + kind);
   }
 }
 
@@ -392,22 +405,26 @@ function showRelations(title, related, emptyText) {
 
 $_mermaidScript
 
-function showDetails(node, referencedFromFile, entry) {
-  detailPane.replaceChildren();
-  appendText(detailPane, 'h2', node.className);
-  const paths = appendText(detailPane, 'dl', '', 'source-paths');
-  appendText(paths, 'dt', '定義ファイル');
-  const definition = appendText(paths, 'dd', '', 'path-line');
-  appendText(definition, 'code', node.rootRelativePath, 'file-path');
-  const copyPath = appendText(definition, 'button', 'パスをコピー', 'copy-path');
+function sourceLink(parent, url) {
+  if (!url) return;
+  const link = appendText(parent, 'a', 'GitHubで開く');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+}
+
+function sourcePath(parent, path, line, url) {
+  appendText(parent, 'code', path + (line ? ':' + line : ''), 'file-path');
+  sourceLink(parent, url);
+  const copyPath = appendText(parent, 'button', 'パスをコピー', 'copy-path');
   copyPath.type = 'button';
   copyPath.addEventListener('click', async () => {
     try {
       if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(node.rootRelativePath);
+        await navigator.clipboard.writeText(path);
       } else {
         const input = document.createElement('textarea');
-        input.value = node.rootRelativePath;
+        input.value = path;
         input.style.position = 'fixed';
         input.style.opacity = '0';
         document.body.appendChild(input);
@@ -422,15 +439,52 @@ function showDetails(node, referencedFromFile, entry) {
       copyPath.textContent = 'コピーできません';
     }
   });
-  if (referencedFromFile) {
-    appendText(paths, 'dt', '呼び出し元');
-    appendText(paths, 'dd', referencedFromFile, 'file-path');
+}
+
+function showBranches(title, branches) {
+  if (!branches.length) return;
+  const group = detailGroup(title);
+  for (const branch of branches) {
+    showCode(group, branch.source);
+    if (!branch.dependencies.length) continue;
+    const dependencies = appendText(group, 'details', '');
+    dependencies.open = true;
+    appendText(dependencies, 'summary', '条件が参照する宣言');
+    for (const snippet of branch.dependencies) showCode(dependencies, snippet);
+  }
+}
+
+function showCode(parent, snippet) {
+  const location = appendText(parent, 'div', '', 'path-line');
+  appendText(location, 'code', snippet.path + ':' + snippet.line);
+  sourceLink(location, snippet.url);
+  appendText(appendText(parent, 'pre', '', 'branch-code'), 'code', snippet.code);
+}
+
+function showDetails(node, edge, entry) {
+  detailPane.replaceChildren();
+  appendText(detailPane, 'h2', node.className);
+  const paths = appendText(detailPane, 'dl', '', 'source-paths');
+  appendText(paths, 'dt', '定義ファイル');
+  sourcePath(appendText(paths, 'dd', '', 'path-line'), node.rootRelativePath, node.definitionLine, node.definitionUrl);
+  if (edge.instantiatedFrom) {
+    appendText(paths, 'dt', 'インスタンス化元');
+    sourcePath(appendText(paths, 'dd', '', 'path-line'), edge.instantiatedFrom, edge.instantiationLine, edge.instantiationUrl);
   }
   if (node.isCircular) appendText(detailPane, 'p', '循環参照のため、この先の構成は省略しています。', 'circular');
 
   const direct = detailGroup('このWidgetが使うProvider');
-  if (node.providers.length) showProviders(direct, node.providers, true);
+  if (node.providers.length) showProviders(direct, node.providers);
   else appendText(direct, 'p', '直接使うProviderはありません。', 'empty');
+
+  const descendants = new Map();
+  for (const child of node.children) providersIn(child.node, descendants);
+  const indirect = detailGroup('子孫Widgetが使うProvider');
+  if (descendants.size) showProviders(indirect, descendants.values());
+  else appendText(indirect, 'p', '子孫Widgetが使うProviderはありません。', 'empty');
+
+  showBranches('このインスタンスを生成する分岐', edge.branches ?? []);
+  showBranches('このWidgetの分岐', node.branches);
 
   showRelations('このWidgetが生成するWidget', dependencies.get(entry.key), '解析した範囲に生成箇所はありません。');
   showRelations('このWidgetを生成するWidget', callers.get(entry.key), '解析した範囲に呼び出し元はありません。');
@@ -481,14 +535,11 @@ function showDetails(node, referencedFromFile, entry) {
     argumentsGroup.appendChild(list);
   } else appendText(argumentsGroup, 'p', '引数はありません。', 'empty');
 
-  const providers = new Map();
-  for (const edge of node.children) providersIn(edge.node, providers);
-  if (providers.size) {
-    showProviders(detailGroup('子孫Widgetが使うProvider'), providers.values(), false);
-  }
+
 }
 
-function showProviderTooltip(badge, names) {
+function showProviderTooltip(badge, names, code = false) {
+  providerTooltip.classList.toggle('code-preview', code);
   providerTooltip.textContent = names.join('\\n');
   providerTooltip.hidden = false;
   const bounds = badge.getBoundingClientRect();
@@ -511,7 +562,7 @@ function setExpanded(entry, expanded) {
   entry.toggle.setAttribute('aria-label', entry.name + (expanded ? 'を閉じる' : 'を開く'));
 }
 
-function renderNode(edge, expanded, referencedFromFile) {
+function renderNode(edge, expanded) {
   const node = edge.node;
   const wrapper = document.createElement('div');
   wrapper.className = 'tree-node';
@@ -534,7 +585,7 @@ function renderNode(edge, expanded, referencedFromFile) {
     selectedButton = select;
     select.setAttribute('aria-current', 'true');
     setMode(false);
-    showDetails(node, referencedFromFile, entry);
+    showDetails(node, edge, entry);
   });
   row.append(toggle, select);
   for (const kind of providerKinds) {
@@ -551,10 +602,44 @@ function renderNode(edge, expanded, referencedFromFile) {
       if (event.key === 'Escape') hideProviderTooltip();
     });
   }
-  if (edge.condition) appendText(row, 'span', '条件: ' + edge.condition, 'condition');
+  if (edge.condition || node.branches.length) {
+    const snippets = [
+      ...(edge.branches ?? []),
+      ...node.branches,
+    ].map(branch => branch.source.code);
+    const label = edge.condition ? '条件: ' + edge.condition : '分岐コード';
+    if (snippets.length) {
+      const badge = appendText(row, 'button', label, 'condition branch-preview');
+      badge.type = 'button';
+      const code = snippets.join('\\n\\n');
+      const excerpt = code.split('\\n').slice(0, 12).join('\\n').slice(0, 650);
+      const preview = excerpt.length === code.length ? excerpt : excerpt + '\\n… 詳細で全文を表示';
+      const show = () => showProviderTooltip(badge, [preview], true);
+      badge.addEventListener('pointerenter', show);
+      badge.addEventListener('pointerleave', hideProviderTooltip);
+      badge.addEventListener('focus', show);
+      badge.addEventListener('blur', hideProviderTooltip);
+      badge.addEventListener('click', () => {
+        hideProviderTooltip();
+        select.click();
+      });
+      badge.addEventListener('keydown', event => {
+        if (event.key === 'Escape') hideProviderTooltip();
+      });
+    } else appendText(row, 'span', label, 'condition');
+  }
   wrapper.appendChild(row);
   const expandChild = expanded && node.children.length === 1;
-  const branches = node.children.map(child => renderNode(child, expandChild, child.instantiatedFrom));
+  const branches = node.children.map(child => {
+    if (!child.isConstructorArgument || !edge.branches?.length) {
+      return renderNode(child, expandChild);
+    }
+    return renderNode({
+      ...child,
+      condition: [edge.condition, child.condition].filter(Boolean).join(' && '),
+      branches: [...edge.branches, ...child.branches],
+    }, expandChild);
+  });
   if (hasChildren) {
     for (const branch of branches) children.appendChild(branch.wrapper);
     wrapper.appendChild(children);
@@ -578,7 +663,7 @@ function renderNode(edge, expanded, referencedFromFile) {
   return entry;
 }
 
-const entries = roots.map(node => renderNode({node, condition: null}, true, null));
+const entries = roots.map(node => renderNode({node}, true));
 const dependencies = new Map();
 const callers = new Map();
 function addRelation(index, from, to) {
@@ -678,10 +763,19 @@ Map<String, dynamic> _nodeToJson(
   String? projectRoot,
   String projectPackageName,
   GitHubSource? githubSource,
+  WidgetSourceLinks? widgetSourceLinks,
 ) {
   return {
     'className': node.className,
     'filePath': node.filePath,
+    'definitionLine': node.definitionLine,
+    'definitionUrl':
+        widgetSourceLinks?.permalink(node.filePath, node.definitionLine) ??
+        githubSource?.permalink(node.filePath, node.definitionLine),
+    'branches': [
+      for (final branch in node.branches)
+        _branchToJson(branch, projectRoot, projectPackageName, githubSource),
+    ],
     'rootRelativePath': _rootRelativePath(
       node.filePath,
       projectRoot,
@@ -704,6 +798,20 @@ Map<String, dynamic> _nodeToJson(
       for (final edge in node.children)
         {
           'condition': edge.condition,
+          'instantiationLine': edge.instantiationLine,
+          'instantiationUrl': githubSource?.permalink(
+            edge.instantiatedFrom,
+            edge.instantiationLine,
+          ),
+          'branches': [
+            for (final branch in edge.branches)
+              _branchToJson(
+                branch,
+                projectRoot,
+                projectPackageName,
+                githubSource,
+              ),
+          ],
           'isConstructorArgument': edge.isConstructorArgument,
           'instantiatedFrom': edge.instantiatedFrom == null
               ? null
@@ -717,9 +825,28 @@ Map<String, dynamic> _nodeToJson(
             projectRoot,
             projectPackageName,
             githubSource,
+            widgetSourceLinks,
           ),
         },
     ],
+  };
+}
+
+Map<String, Object?> _branchToJson(
+  WidgetBranch branch,
+  String? projectRoot,
+  String projectPackageName,
+  GitHubSource? githubSource,
+) {
+  Map<String, Object?> snippet(SourceCode source) => {
+    'path': _rootRelativePath(source.path, projectRoot, projectPackageName),
+    'line': source.line,
+    'code': source.code,
+    'url': githubSource?.permalink(source.path, source.line),
+  };
+  return {
+    'source': snippet(branch.source),
+    'dependencies': branch.dependencies.map(snippet).toList(),
   };
 }
 

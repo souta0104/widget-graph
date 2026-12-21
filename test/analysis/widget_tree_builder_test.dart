@@ -32,6 +32,31 @@ void main() {
     return decl.declaredFragment!.element;
   }
 
+  test('captures exact when code and follows the receiver to local values and getters', () async {
+    final tree = await WidgetTreeBuilder(projectPackageName: 'widget_graph')
+        .build(elementFor('SampleWhenWidget'));
+    final branch = tree.branches.firstWhere(
+      (branch) => branch.source.code.startsWith('result.when('),
+    );
+
+    expect(branch.source.code, contains("\n      loading:"));
+    expect(
+      branch.dependencies.map((snippet) => snippet.code),
+      containsAll([
+        'final result = ready ? AsyncData(value) : const AsyncLoading<int>();',
+        'final ready = hasValue && value > 0;',
+        'bool get hasValue => true;',
+        'final value = ref.read(fooProvider);',
+      ]),
+    );
+    final loading = tree.children.singleWhere(
+      (edge) => edge.condition == 'when.loading',
+    );
+    expect(loading.branches.single, same(branch));
+    expect(loading.node.definitionLine, isPositive);
+    expect(loading.instantiationLine, greaterThan(branch.source.line));
+  });
+
   test(
     'builds a syntax-nested tree: a widget constructed inside another '
     'widget\'s constructor arguments becomes ITS child, not a flat sibling',
