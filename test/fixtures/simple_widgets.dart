@@ -252,3 +252,21 @@ class SampleDerivedProviderWidget extends ConsumerWidget {
     return Text(ref.watch(derivedProvider).toString());
   }
 }
+
+class SampleWhenWidget extends ConsumerWidget {
+  const SampleWhenWidget();
+
+  bool get hasValue => true;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final value = ref.read(fooProvider);
+    final ready = hasValue && value > 0;
+    final result = ready ? AsyncData(value) : const AsyncLoading<int>();
+    return result.when(
+      data: (data) => Text('$data'),
+      loading: () => const CircularProgressIndicator(),
+      error: (error, trace) => const Text('error'),
+    );
+  }
+}

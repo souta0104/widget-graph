@@ -13,33 +13,40 @@ void main() {
     'embeds access kinds, definition permalinks and actual call-site paths',
     () {
       final source = GitHubSource.discover(Directory.current.path)!;
-      final html = renderHtml([
-        WidgetNode(
-          className: 'Root',
-          filePath: 'lib/root.dart',
-          parameters: [],
-          providers: [
-            ProviderUsage(
-              name: 'fooProvider',
-              filePath: '${Directory.current.path}/bin/widget_graph.dart',
-              line: 1,
-              accessKinds: {'watch', 'read'},
-            ),
-          ],
-          children: const [
-            WidgetChildEdge(
-              node: WidgetNode(
-                className: 'Child',
-                filePath: 'lib/child.dart',
-                parameters: [],
-                children: [],
-                providers: [],
+      final sourcePath = '${Directory.current.path}/bin/widget_graph.dart';
+      final html = renderHtml(
+        [
+          WidgetNode(
+            className: 'Root',
+            filePath: sourcePath,
+            definitionLine: 1,
+            parameters: [],
+            providers: [
+              ProviderUsage(
+                name: 'fooProvider',
+                filePath: '${Directory.current.path}/bin/widget_graph.dart',
+                line: 1,
+                accessKinds: {'watch', 'read'},
               ),
-              instantiatedFrom: 'lib/caller.dart',
-            ),
-          ],
-        ),
-      ], githubSource: source);
+            ],
+            children: [
+              WidgetChildEdge(
+                node: const WidgetNode(
+                  className: 'Child',
+                  filePath: 'lib/child.dart',
+                  parameters: [],
+                  children: [],
+                  providers: [],
+                ),
+                instantiatedFrom: sourcePath,
+                instantiationLine: 2,
+              ),
+            ],
+          ),
+        ],
+        githubSource: source,
+        projectRoot: Directory.current.path,
+      );
       final data = jsonDecode(
         html.split('const roots = ')[1].split(';\nconst treePane')[0],
       ) as List;
@@ -49,7 +56,12 @@ void main() {
         root['providers'][0]['permalink'],
         endsWith('/bin/widget_graph.dart#L1'),
       );
-      expect(root['children'][0]['instantiatedFrom'], 'lib/caller.dart');
+      expect(root['definitionUrl'], endsWith('/bin/widget_graph.dart#L1'));
+      expect(root['children'][0]['instantiatedFrom'], 'bin/widget_graph.dart');
+      expect(
+        root['children'][0]['instantiationUrl'],
+        endsWith('/bin/widget_graph.dart#L2'),
+      );
       expect(html, contains('id="provider-tooltip"'));
       expect(html, contains("badge.addEventListener('pointerenter'"));
       expect(html, contains("link.target = '_blank'"));

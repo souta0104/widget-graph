@@ -260,6 +260,9 @@ Future<int> runCli(
           graph[provider] = references;
           pending.addAll(references);
         }
+        final githubSource = GitHubSource.discover(projectRoot);
+        final sourceLinks = WidgetSourceLinks(githubSource, projectRoot);
+        await sourceLinks.prepare(trees.expand(_widgetSourcePaths));
         final file = File(htmlPath);
         final absoluteExportPath = file.absolute.path;
         try {
@@ -268,7 +271,8 @@ Future<int> runCli(
             renderHtml(
               trees,
               projectRoot: projectRoot,
-              githubSource: GitHubSource.discover(projectRoot),
+              githubSource: githubSource,
+              widgetSourceLinks: sourceLinks,
               projectPackageName: projectPackageName,
               providerGraph: graph,
               declaredProviderKeys: providerSeeds
@@ -289,6 +293,13 @@ Future<int> runCli(
       }
 
       return 0;
+  }
+}
+
+Iterable<String> _widgetSourcePaths(WidgetNode node) sync* {
+  yield node.filePath;
+  for (final child in node.children) {
+    yield* _widgetSourcePaths(child.node);
   }
 }
 
